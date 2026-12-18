@@ -20,6 +20,12 @@ fi
 
 mkdir -p "$UNITS" "$BIN"
 ln -sfn "$HERE/daily-updater.sh" "$BIN/daily-updater"
+CONFDIR=${XDG_CONFIG_HOME:-$HOME/.config}/daily-updater
+if [ ! -f "$CONFDIR/programs.conf" ]; then
+  mkdir -p "$CONFDIR"
+  cp "$HERE/programs.conf" "$CONFDIR/programs.conf"
+  echo "Your settings are in $CONFDIR/programs.conf. Change them any time."
+fi
 
 cat > "$UNITS/daily-updater.service" <<EOF
 [Unit]

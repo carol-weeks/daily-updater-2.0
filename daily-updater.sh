@@ -15,7 +15,9 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-CONF=${DAILY_UPDATER_CONF:-$HERE/programs.conf}
+CONF=${DAILY_UPDATER_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/daily-updater/programs.conf}
+[ -f "$CONF" ] || CONF=$HERE/programs.conf
+SRC=${XDG_DATA_HOME:-$HOME/.local/share}/daily-updater/programs
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/daily-updater
 LOG=$STATE/log.txt
 CHECK=0 ALL=0 PHONE=1 PHONEONLY=0
@@ -46,11 +48,12 @@ problem() { say "Problem: $*"; PROBLEMS+=("$*"); }
 NIX="nix --extra-experimental-features nix-command"
 
 # ---------- read the settings ----------
-COMPUTER=() OWNERS=() WATCH=() NEVER=() PHONE_USB="" PHONE_WIFI=""
+COMPUTER=() REPOS=() OWNERS=() WATCH=() NEVER=() PHONE_USB="" PHONE_WIFI=""
 while read -r kind rest; do
   case $kind in
     ''|'#'*) ;;
     computer) COMPUTER+=("$rest") ;;
+    repo) REPOS+=("$rest") ;;
     android-owners) read -ra OWNERS <<<"$rest" ;;
     watch-owners) read -ra WATCH <<<"$rest" ;;
     never) read -ra NEVER <<<"$rest" ;;
@@ -58,6 +61,9 @@ while read -r kind rest; do
     phone-wifi) PHONE_WIFI=$rest ;;
   esac
 done < "$CONF"
+
+# A short name for a folder, for the report.
+short() { case $1 in "$SRC"/*) basename "$1" ;; *) echo "${1#$HOME/}" ;; esac; }
 
 is_never() {
   local x n
@@ -72,7 +78,7 @@ say "Daily Updater started$([ $CHECK = 1 ] && echo ', check only')."
 # Returns 0 when new code came in, 1 when nothing changed or it was skipped.
 pull() {
   local d=$1 name up here there
-  name=${d#$HOME/}
+  name=$(short "$d")
   if [ ! -e "$d/.git" ]; then
     [ "${2:-}" = quiet ] || NOTES+=("$name is not a git folder, skipped.")
     return 1
@@ -123,7 +129,7 @@ print(" ".join(e.get("storePaths", [])) if e else "")' "$name")
 }
 
 install_one() {
-  local d=$1 how=$2 arg=${3:-} name=${1#$HOME/} out
+  local d=$1 how=$2 arg=${3:-} name=$(short "$1") out
   [ $CHECK = 1 ] && { say "$name would be reinstalled ($how)."; return; }
   case $how in
     nix-profile)
@@ -151,18 +157,41 @@ notify() {
 
 CAROL_CHANGED=0 CAROL_SEEN=0
 if [ $PHONEONLY = 0 ]; then
+# Daily Updater keeps itself up to date too.
+if [ -e "$HERE/.git" ] && pull "$HERE" quiet; then
+  [ $CHECK = 0 ] && UPDATED+=("Daily Updater itself")
+fi
+# "repo" lines: download the repo the first time, then treat it like a folder.
+NEWCLONES=" "
+for line in "${REPOS[@]}"; do
+  read -r full how arg <<<"$line"
+  is_never "$full" && continue
+  d=$SRC/$(basename "$full")
+  if [ ! -d "$d/.git" ]; then
+    if [ $CHECK = 1 ]; then say "$full would be downloaded and installed."; continue; fi
+    mkdir -p "$SRC"
+    if git clone --quiet "https://github.com/$full.git" "$d" 2>>"$LOG"; then
+      say "$full downloaded."
+      NEWCLONES="$NEWCLONES$d "
+    else
+      problem "could not download $full."; continue
+    fi
+  fi
+  COMPUTER+=("$d $how $arg")
+done
 say "Checking your program folders for new code."
 for line in "${COMPUTER[@]}"; do
   read -r path how arg <<<"$line"
   path=${path/#\~/$HOME}
   for d in $path; do
-    [ -d "$d" ] || { [ "$d" = "$path" ] && NOTES+=("${d#$HOME/} is missing, skipped."); continue; }
+    [ -d "$d" ] || { [ "$d" = "$path" ] && NOTES+=("$(short "$d") is missing, skipped."); continue; }
     changed=0
     quiet=""; [ "$d" != "$path" ] && quiet=quiet
     pull "$d" $quiet && changed=1
+    [[ $NEWCLONES == *" $d "* ]] && changed=1
     case $how in
       carol) CAROL_SEEN=1; [ $changed = 1 ] && CAROL_CHANGED=1 ;;
-      pull-only) [ $changed = 1 ] && [ $CHECK = 0 ] && UPDATED+=("${d#$HOME/} (code only)") ;;
+      pull-only) [ $changed = 1 ] && [ $CHECK = 0 ] && UPDATED+=("$(short "$d") (code only)") ;;
       *) { [ $changed = 1 ] || [ $ALL = 1 ]; } && install_one "$d" "$how" "$arg" ;;
     esac
   done

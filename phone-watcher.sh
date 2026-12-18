@@ -7,7 +7,8 @@
 # nothing on the computer.
 set -uo pipefail
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-CONF=${DAILY_UPDATER_CONF:-$HERE/programs.conf}
+CONF=${DAILY_UPDATER_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/daily-updater/programs.conf}
+[ -f "$CONF" ] || CONF=$HERE/programs.conf
 EVERY=${PHONE_WATCH_SECONDS:-5}
 
 serial() { awk '$1 == "phone-usb" {print $2}' "$CONF"; }

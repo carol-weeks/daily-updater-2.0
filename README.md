@@ -1,45 +1,72 @@
 # Daily Updater
 
-Once a day, Daily Updater gets the newest versions of Josh's and Carol's programs from GitHub. It installs each one the same way it is already installed on the computer, then puts new Android releases on the phone.
+Daily Updater keeps programs from GitHub up to date by itself, on Windows and Linux. Once a day it installs the newest versions. When you plug in your Android phone, it updates the phone's apps right away.
 
-## What it does
+Out of the box it follows the programs and apps of Josh (jhdrummer3) and Carol (carol-weeks). You can change that in its settings file.
 
-1. For every program folder listed in `programs.conf`, it downloads the newest code from GitHub.
-2. When a program has new code, it reinstalls it the way it is set up:
-   - Nix profile programs (Sona Computer Academy, Sona Clock Chimes) are built and replaced in the Nix profile.
-   - Programs with their own install script (Arrow Shooter, UEFI Settings, USB Utility) run that script.
-   - Open World is rebuilt into `~/open-world/result`, which its menu entry uses.
-   - When any of Carol's programs in `~/carol` changes, her combined `carol-programs` package is rebuilt.
-3. It reports brand-new repos on jhdrummer3, carol-weeks and sona-groop. They need an install recipe, so it doesn't install them on its own.
-4. For each app whose newest GitHub release has an APK, it installs that APK on the phone, over USB or Wi-Fi debugging. Saved data is kept. APK copies go to `~/carol/android-apps` (Carol's) or the Desktop (Josh's). If the phone is off, it tries again the next day. Forks (copies of someone else's repo) are skipped, so each app comes from its own repo.
-5. Plug in the phone with USB debugging on, and its apps update right away. A small background watcher (`phone-watcher.sh`, the user service `daily-updater-phone`) notices the phone and runs `daily-updater --phone-only`. A notification says when it starts, and another when it is done.
+## Download
 
-## What it never does
+### Windows
 
-- It never removes a program, from the computer or the phone.
-- It never changes a folder that has unsaved changes or its own commits that are not on GitHub.
-- It never runs a Sona system update. Sona has its own daily update (`sona-auto-update`).
-- It never installs anything on the `never` list in `programs.conf`.
-- If a build fails, the old version stays installed.
+1. Download [install-windows.cmd](https://github.com/jhdrummer3/daily-updater/releases/latest/download/install-windows.cmd) and double-click it. No administrator rights are needed.
+2. That's it. It runs every day at 10 in the morning, or soon after the computer starts if it was off then.
 
-## Set it up
+What it does on Windows:
+- Every program whose newest release has a Windows installer (`...Setup.exe`) is installed quietly. A Windows zip (`...-Windows.zip`) is unpacked into your Programs folder, with a Start menu shortcut.
+- If you plug in an Android phone with USB debugging on, the newest APK of every app goes on it. The first time, Daily Updater downloads Google's adb tool (about 7 MB). Some phones also need their maker's USB driver on Windows.
+- A notification tells you when something was updated or went wrong.
 
-    ./install.sh
+Also in the [latest release](https://github.com/jhdrummer3/daily-updater/releases/latest):
+- `run-now-windows.cmd` runs it now and shows the report.
+- `remove-windows.cmd` turns it off. Your programs stay installed.
 
-It runs every day at 10 in the morning, or soon after login if the computer was off then. The run is quiet. When something was updated or went wrong, a desktop notification says so.
+Your settings are in `%APPDATA%\DailyUpdater\programs.conf`, and the last report is in `%LOCALAPPDATA%\DailyUpdater\last-run.txt`.
 
-## Use it
+### Linux
 
+Run this in a terminal:
+
+    curl -fsSL https://raw.githubusercontent.com/jhdrummer3/daily-updater/main/get-daily-updater.sh | bash
+
+It needs git and systemd. adb (package android-tools) is needed only for the phone. Nothing is installed for other users, and no root is needed.
+
+What it does on Linux:
+- For each `repo` line in the settings, it downloads that repo the first time, then gets its newest code and runs its install script. Out of the box that is Sona Computer Academy.
+- Folders you already have can be kept up to date too (`computer` lines), including Nix builds.
+- Android phone apps work the same as on Windows.
+
+Commands:
 - Run it now: `daily-updater`
 - See what it would do, without changing anything: `daily-updater --check`
 - Reinstall every program: `daily-updater --all`
 - Skip the phone: `daily-updater --no-phone`
 - Only update the phone: `daily-updater --phone-only`
-- Last report: `~/.local/state/daily-updater/last-run.txt`
-- Full log: `~/.local/state/daily-updater/log.txt`
-- Turn it off: `./install.sh remove`
+- Turn it off: `~/.local/share/daily-updater/app/install.sh remove`
 
-To add or remove a program, edit `programs.conf`. It explains each kind of line.
+Your settings are in `~/.config/daily-updater/programs.conf`, and the last report is in `~/.local/state/daily-updater/last-run.txt`.
+
+## Settings
+
+The settings file explains every line. In short:
+- `windows-owners`: GitHub accounts whose Windows programs are installed (Windows).
+- `repo`: one repo to download and install, and how (Linux).
+- `android-owners`: GitHub accounts whose Android apps go on your phone.
+- `phone-usb`: only update this phone. Leave it empty for any phone.
+- `never`: names that are never installed.
+
+## What it never does
+
+- It never uninstalls a program, from the computer or the phone.
+- It never changes a folder with unsaved changes, or one with its own commits that are not on GitHub (Linux).
+- It never runs a system update, and never needs administrator or root rights.
+- If an install fails, the old version stays.
+- Copies of someone else's repo (forks) are skipped, so each app comes from its own repo.
+
+## Files
+
+- `daily-updater.sh`, `phone-watcher.sh`, `install.sh`, `get-daily-updater.sh`: the Linux version.
+- `windows/daily-updater.ps1` and the `.cmd` files: the Windows version.
+- `programs.conf`: the starter settings.
 
 ## License
 
