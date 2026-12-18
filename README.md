@@ -11,7 +11,8 @@ Once a day, Daily Updater gets the newest versions of Josh's and Carol's program
    - Open World is rebuilt into `~/open-world/result`, which its menu entry uses.
    - When any of Carol's programs in `~/carol` changes, her combined `carol-programs` package is rebuilt.
 3. It reports brand-new repos on jhdrummer3, carol-weeks and sona-groop. They need an install recipe, so it doesn't install them on its own.
-4. For each app whose newest GitHub release has an APK, it installs that APK on the phone, over USB or Wi-Fi debugging. Saved data is kept. APK copies go to `~/carol/android-apps` (Carol's) or the Desktop (Josh's). If the phone is off, it tries again the next day.
+4. For each app whose newest GitHub release has an APK, it installs that APK on the phone, over USB or Wi-Fi debugging. Saved data is kept. APK copies go to `~/carol/android-apps` (Carol's) or the Desktop (Josh's). If the phone is off, it tries again the next day. Forks (copies of someone else's repo) are skipped, so each app comes from its own repo.
+5. Plug in the phone with USB debugging on, and its apps update right away. A small background watcher (`phone-watcher.sh`, the user service `daily-updater-phone`) notices the phone and runs `daily-updater --phone-only`. A notification says when it starts, and another when it is done.
 
 ## What it never does
 
@@ -33,6 +34,7 @@ It runs every day at 10 in the morning, or soon after login if the computer was 
 - See what it would do, without changing anything: `daily-updater --check`
 - Reinstall every program: `daily-updater --all`
 - Skip the phone: `daily-updater --no-phone`
+- Only update the phone: `daily-updater --phone-only`
 - Last report: `~/.local/state/daily-updater/last-run.txt`
 - Full log: `~/.local/state/daily-updater/log.txt`
 - Turn it off: `./install.sh remove`

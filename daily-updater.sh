@@ -8,6 +8,7 @@
 #   daily-updater.sh --check     only look: say what would be updated, change nothing
 #   daily-updater.sh --all       reinstall every computer program, changed or not
 #   daily-updater.sh --no-phone  skip the phone this time
+#   daily-updater.sh --phone-only  only update the apps on the phone (used when it is plugged in)
 #
 # It never removes a program, never touches a folder with unsaved changes or
 # its own commits, and never runs a Sona system update (Sona does that itself).
@@ -17,25 +18,29 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 CONF=${DAILY_UPDATER_CONF:-$HERE/programs.conf}
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/daily-updater
 LOG=$STATE/log.txt
-CHECK=0 ALL=0 PHONE=1
+CHECK=0 ALL=0 PHONE=1 PHONEONLY=0
 for a in "$@"; do
   case $a in
     --check) CHECK=1 ;;
     --all) ALL=1 ;;
     --no-phone) PHONE=0 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --phone-only) PHONEONLY=1; PHONE=1 ;;
+    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $a" >&2; exit 2 ;;
   esac
 done
 
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
-if ! flock -n 9; then
+if [ $PHONEONLY = 1 ]; then
+  # The phone was just plugged in: wait for a running update to finish first.
+  flock -w 10800 9 || { echo "Daily Updater was busy for too long."; exit 0; }
+elif ! flock -n 9; then
   echo "Daily Updater is already running. Try again when it is finished."
   exit 0
 fi
 
-UPDATED=() PROBLEMS=() NOTES=()
+UPDATED=() PROBLEMS=() NOTES=() TODO=()
 say() { printf '%s\n' "$*"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 problem() { say "Problem: $*"; PROBLEMS+=("$*"); }
 NIX="nix --extra-experimental-features nix-command"
@@ -139,7 +144,13 @@ install_one() {
   esac
 }
 
+notify() {
+  [ $CHECK = 0 ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null \
+    && notify-send -a "Daily Updater" "$1" "${2:-}" 2>/dev/null || true
+}
+
 CAROL_CHANGED=0 CAROL_SEEN=0
+if [ $PHONEONLY = 0 ]; then
 say "Checking your program folders for new code."
 for line in "${COMPUTER[@]}"; do
   read -r path how arg <<<"$line"
@@ -168,6 +179,7 @@ if [ $CAROL_SEEN = 1 ] && { [ $CAROL_CHANGED = 1 ] || [ $ALL = 1 ]; }; then
     problem "Carol's programs did not build; the old versions are still there."
   fi
 fi
+fi  # end of the computer part
 
 # ---------- step 2: brand-new repos ----------
 gh_json() {
@@ -184,7 +196,7 @@ for o in "${WATCH[@]}"; do
   while :; do
     names=$(gh_json "users/$o/repos?per_page=100&page=$page" | python3 -c '
 import json, sys
-try: print("\n".join(r["full_name"] for r in json.load(sys.stdin)))
+try: print("\n".join(r["full_name"] + (" fork" if r.get("fork") else "") for r in json.load(sys.stdin)))
 except Exception: pass')
     [ -z "$names" ] && break
     printf '%s\n' "$names" >> "$NOW"
@@ -192,7 +204,13 @@ except Exception: pass')
     page=$((page + 1))
   done
 done
-sort -u -o "$NOW" "$NOW"
+# Forks are copies of someone else's repo (like Josh's copies of Carol's):
+# remember them so the phone gets each app from its own repo only.
+FORKS=$STATE/forks.txt
+if [ -s "$NOW" ]; then
+  [ $CHECK = 0 ] && awk '$2 == "fork" {print $1}' "$NOW" | sort -u > "$FORKS"
+  awk '{print $1}' "$NOW" | sort -u > "$NOW.tmp" && mv "$NOW.tmp" "$NOW"
+fi
 if [ -s "$NOW" ]; then
   if [ -f "$KNOWN" ]; then
     while read -r r; do
@@ -231,6 +249,7 @@ if [ $PHONE = 1 ] && [ ${#OWNERS[@]} -gt 0 ]; then
   for o in "${OWNERS[@]}"; do
     for r in $(grep "^$o/" "$REPOLIST" 2>/dev/null); do
       is_never "$r" && continue
+      grep -qx "$r" "$FORKS" 2>/dev/null && continue
       gh_json "repos/$r/releases/latest" | python3 -c '
 import json, sys
 try: d = json.load(sys.stdin)
@@ -240,16 +259,16 @@ for a in d.get("assets", []):
         print(sys.argv[1], d["tag_name"], a["name"], a["browser_download_url"]); break' "$r" >> "$RELEASES"
     done
   done
-  # Same app on two accounts: the same repo name.
-  key() { basename "$1"; }
+  # The same app on two accounts: the same APK name, with any version number left out.
+  key() { echo "$1" | tr 'A-Z' 'a-z' | sed -E 's/-v?[0-9][0-9.]*\.apk$/.apk/; s/-debug\.apk$/.apk/'; }
   TODO=()
   declare -A DONE_KEY=()
   while read -r repo tag apk url; do
-    k=$(key "$repo")
+    k=$(key "$apk")
     if grep -qx "$repo $tag" "$ANDROID_STATE"; then DONE_KEY[$k]=1; fi
   done < "$RELEASES"
   while read -r repo tag apk url; do
-    k=$(key "$repo")
+    k=$(key "$apk")
     [ -n "${DONE_KEY[$k]:-}" ] && continue
     TODO+=("$repo $tag $apk $url")
   done < "$RELEASES"
@@ -264,11 +283,12 @@ for a in d.get("assets", []):
     say "The phone is not reachable."
   else
     say "Phone found ($SERIAL). Checking $APPS apps."
+    notify "Updating $APPS apps on your phone" "Please keep the phone connected until Daily Updater says it is done."
     TMP=$(mktemp -d "${TMPDIR:-/tmp}/daily-updater.XXXXXX")
     declare -A GOT_KEY=()
     for t in "${TODO[@]}"; do
       read -r repo tag apk url <<<"$t"
-      k=$(key "$repo")
+      k=$(key "$apk")
       [ -n "${GOT_KEY[$k]:-}" ] && { echo "$repo $tag" >> "$ANDROID_STATE"; continue; }
       if ! curl -fsSL --retry 3 -o "$TMP/$apk" "$url"; then
         problem "could not download $apk from $repo."
@@ -289,6 +309,9 @@ for a in d.get("assets", []):
         # Signed with another key than the copy on the phone: never uninstall.
         echo "$repo $tag" >> "$ANDROID_STATE"
         NOTES+=("Phone: $apk from $repo is signed differently from the copy on the phone, so it was skipped.")
+      elif [[ $res == *VERSION_DOWNGRADE* ]]; then
+        echo "$repo $tag" >> "$ANDROID_STATE"
+        NOTES+=("Phone: the phone already has a newer $apk than $repo $tag, so it was left alone.")
       else
         problem "phone did not install $apk from $repo: $res"
       fi
@@ -317,11 +340,16 @@ SUMMARY=$STATE/last-run.txt
 cat "$SUMMARY"
 cat "$SUMMARY" >> "$LOG"
 
-if [ $CHECK = 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v notify-send >/dev/null; then
-  if [ ${#UPDATED[@]} -gt 0 ] || [ ${#PROBLEMS[@]} -gt 0 ]; then
-    msg="${#UPDATED[@]} updated"
-    [ ${#PROBLEMS[@]} -gt 0 ] && msg="$msg, ${#PROBLEMS[@]} problems"
-    notify-send -a "Daily Updater" "Daily Updater: $msg" "Details are in $SUMMARY" 2>/dev/null || true
+if [ ${#UPDATED[@]} -gt 0 ] || [ ${#PROBLEMS[@]} -gt 0 ]; then
+  msg="${#UPDATED[@]} updated"
+  [ ${#PROBLEMS[@]} -gt 0 ] && msg="$msg, ${#PROBLEMS[@]} problems"
+  [ $PHONEONLY = 1 ] && msg="phone done, $msg"
+  notify "Daily Updater: $msg" "Details are in $SUMMARY"
+elif [ $PHONEONLY = 1 ]; then
+  if [ -n "$SERIAL" ] || [ ${#TODO[@]} = 0 ]; then
+    notify "Daily Updater: your phone has every newest app"
+  else
+    notify "Daily Updater: could not reach the phone" "Check that USB debugging is allowed on the phone."
   fi
 fi
 [ ${#PROBLEMS[@]} = 0 ]
