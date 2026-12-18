@@ -172,7 +172,11 @@ $Wait = if ($PhoneOnly) { [TimeSpan]::FromHours(3) } else { [TimeSpan]::Zero }
 try { $Got = $Mutex.WaitOne($Wait) } catch [System.Threading.AbandonedMutexException] { $Got = $true }
 if (-not $Got) { Write-Host 'Daily Updater is already running. Try again when it is finished.'; exit 0 }
 
+# What machine this is, worked out fresh on every run.
+$Arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } elseif ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() }
+$Machine = try { $os = Get-CimInstance Win32_OperatingSystem; "$($os.Caption) $($os.Version), $Arch processor" } catch { "$([Environment]::OSVersion.VersionString), $Arch processor" }
 Say "Daily Updater started$(if ($Check) { ', check only' })."
+Say "This computer: $Machine."
 
 # ---------- Daily Updater keeps itself up to date ----------
 if (-not $PhoneOnly -and -not $Check -and $IsWin -and (Test-Path $Me)) {
@@ -333,6 +337,8 @@ if (-not $PhoneOnly -and ($WinOwners.Count -or $WinRepos.Count)) {
             $rel = Get-Release $r
             if (-not $rel.tag) { continue }
             $win = @($rel.assets | Where-Object { $_.name -notmatch '(?i)(linux|mac|darwin|osx|android|source|\.apk$)' })
+            # Programs built for ARM processors do not run on ordinary (x64) Windows.
+            if ($Arch -notmatch 'ARM') { $win = @($win | Where-Object { $_.name -notmatch '(?i)(arm64|aarch64)' }) }
             $a = @($win | Where-Object { $_.name -match '(?i)setup.*\.exe$' }) + @($win | Where-Object { $_.name -match '(?i)(windows|win64|win32|-win)[^/]*\.zip$' })
             if ($a.Count -eq 0) { continue }
             $k = Get-AppKey $a[0].name
@@ -436,6 +442,7 @@ if (-not $Check) { [pscustomobject]$Known | ConvertTo-Json -Depth 5 | Set-Conten
 $Summary = Join-Path $App 'last-run.txt'
 $out = New-Object System.Collections.ArrayList
 [void]$out.Add("Daily Updater, $(Get-Date -Format 'dddd MMMM d, yyyy \a\t h:mm tt').")
+[void]$out.Add("This computer: $Machine.")
 if ($Check) { [void]$out.Add('Check only. Nothing was changed.') }
 if ($Updated.Count) { [void]$out.Add('Updated:'); $Updated | ForEach-Object { [void]$out.Add("- $_") } }
 else { [void]$out.Add('Nothing new was installed.') }

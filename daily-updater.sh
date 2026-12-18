@@ -80,7 +80,24 @@ is_never() {
   return 1
 }
 
+# NixOS? (DAILY_UPDATER_NIXOS=0 or 1 overrides it, for testing.)
+is_nixos() {
+  local n=0
+  { [ -e /etc/NIXOS ] || grep -qx 'ID=nixos' /etc/os-release 2>/dev/null; } && n=1
+  [ "${DAILY_UPDATER_NIXOS:-$n}" = 1 ]
+}
+
+# What machine this is, worked out fresh on every run.
+machine() {
+  local os="Linux" arch nix
+  [ -r /etc/os-release ] && os=$(. /etc/os-release; echo "${PRETTY_NAME:-${NAME:-Linux}}")
+  arch=$(uname -m)
+  if is_nixos; then nix="builds programs with Nix"; elif command -v nix-build >/dev/null; then nix="has Nix"; else nix="no Nix"; fi
+  echo "$os, $arch processor, $nix"
+}
+MACHINE=$(machine)
 say "Daily Updater started$([ $CHECK = 1 ] && echo ', check only')."
+say "This computer: $MACHINE."
 
 # ---------- step 1: newest code for each folder ----------
 # Returns 0 when new code came in, 1 when nothing changed or it was skipped.
@@ -191,9 +208,6 @@ except Exception: sys.exit(1)') || break
     [ "$(printf '%s\n' "$names" | wc -l)" -lt 30 ] && break
   done
 }
-
-# NixOS? (DAILY_UPDATER_NIXOS=0 or 1 overrides it, for testing.)
-is_nixos() { [ "${DAILY_UPDATER_NIXOS:-$([ -e /etc/NIXOS ] && echo 1 || echo 0)}" = 1 ]; }
 
 # The newest release's tag of a repo, from the website (no API needed).
 latest_tag() {
@@ -624,6 +638,7 @@ rm -f "$STATE/known-repos.new"
 SUMMARY=$STATE/last-run.txt
 {
   echo "Daily Updater, $(date '+%A %B %-d, %Y at %-I:%M %p')."
+  echo "This computer: $MACHINE."
   [ $CHECK = 1 ] && echo "Check only. Nothing was changed."
   if [ ${#UPDATED[@]} -gt 0 ]; then
     echo "Updated:"; printf -- '- %s\n' "${UPDATED[@]}"

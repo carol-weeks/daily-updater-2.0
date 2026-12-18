@@ -103,6 +103,13 @@ final class Updater {
         return r;
     }
 
+    /** What phone this is, worked out fresh on every check. */
+    static String machine() {
+        String abi = Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown";
+        String name = Build.MODEL.toLowerCase().startsWith(Build.MANUFACTURER.toLowerCase()) ? Build.MODEL : Build.MANUFACTURER + " " + Build.MODEL;
+        return name + ", Android " + Build.VERSION.RELEASE + ", " + abi + " processor";
+    }
+
     static long installedVersion(PackageManager pm, String pkg) {
         try {
             PackageInfo pi = pm.getPackageInfo(pkg, 0);
@@ -194,6 +201,7 @@ final class Updater {
             problems.add("Daily Updater stopped: " + e);
         } finally {
             StringBuilder b = new StringBuilder();
+            b.append("This phone: ").append(machine()).append(".\n");
             b.append("Last check: ").append(DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT).format(new Date())).append(".\n");
             for (String s : report) b.append(s).append('\n');
             if (!problems.isEmpty()) {

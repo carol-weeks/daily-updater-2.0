@@ -4,7 +4,7 @@ Daily Updater keeps programs from GitHub up to date by itself, on Windows, Linux
 
 Out of the box it follows the programs and apps of Josh (jhdrummer3) and Carol (carol-weeks). You can change that in its settings file.
 
-Each version only gets the files made for its own system: the Windows version takes only Windows installers and Windows zips, the Linux version only Linux builds, and the phone only Android apps. Daily Updater does not support Mac. When two accounts have the same program (like Open World or Arrow Shooter), the one with the newest release is used.
+Every time it runs, Daily Updater works out what machine it is on: the system and its version, the processor, and on Linux whether there is Nix. The report starts with that line. Each version only gets the files made for its own system: the Windows version takes only Windows installers and Windows zips, the Linux version only Linux builds, and the phone only Android apps. Daily Updater does not support Mac. When two accounts have the same program (like Open World or Arrow Shooter), the one with the newest release is used.
 
 ## Download
 
@@ -90,4 +90,4 @@ The settings file explains every line. In short:
 
 ## License
 
-GNU Affero General Public License v3.0 or later.
+Owners: Joshua Hildebrand (jhdrummer3) and Carol Weeks (carol-weeks). GNU Affero General Public License v3.0 or later (see LICENSE).
