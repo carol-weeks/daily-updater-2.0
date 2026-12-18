@@ -254,15 +254,16 @@ for a in d.get("assets", []):
     TODO+=("$repo $tag $apk $url")
   done < "$RELEASES"
 
+  APPS=$(printf '%s\n' "${TODO[@]}" | awk 'NF {n=split($1,a,"/"); print a[n]}' | sort -u | grep -c .)
   if [ ${#TODO[@]} = 0 ]; then
     say "The phone already has every newest release."
   elif [ $CHECK = 1 ]; then
     for t in "${TODO[@]}"; do read -r repo tag apk url <<<"$t"; say "Phone would get $apk $tag from $repo."; done
   elif ! find_phone; then
-    NOTES+=("The phone was not reachable, so ${#TODO[@]} Android updates wait for the next run. Turn on Wi-Fi debugging or plug it in.")
+    NOTES+=("The phone was not reachable, so $APPS Android apps wait for the next run. Turn on Wi-Fi debugging or plug it in.")
     say "The phone is not reachable."
   else
-    say "Phone found ($SERIAL). Installing ${#TODO[@]} updates."
+    say "Phone found ($SERIAL). Checking $APPS apps."
     TMP=$(mktemp -d "${TMPDIR:-/tmp}/daily-updater.XXXXXX")
     declare -A GOT_KEY=()
     for t in "${TODO[@]}"; do
