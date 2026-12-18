@@ -48,12 +48,13 @@ problem() { say "Problem: $*"; PROBLEMS+=("$*"); }
 NIX="nix --extra-experimental-features nix-command"
 
 # ---------- read the settings ----------
-COMPUTER=() REPOS=() OWNERS=() WATCH=() NEVER=() PHONE_USB="" PHONE_WIFI=""
+COMPUTER=() REPOS=() LOWNERS=() OWNERS=() WATCH=() NEVER=() PHONE_USB="" PHONE_WIFI=""
 while read -r kind rest; do
   case $kind in
     ''|'#'*) ;;
     computer) COMPUTER+=("$rest") ;;
     repo) REPOS+=("$rest") ;;
+    linux-owners) read -ra LOWNERS <<<"$rest" ;;
     android-owners) read -ra OWNERS <<<"$rest" ;;
     watch-owners) read -ra WATCH <<<"$rest" ;;
     never) read -ra NEVER <<<"$rest" ;;
@@ -142,12 +143,70 @@ install_one() {
         UPDATED+=("$name")
         say "$name installed with $arg."
       else problem "$name: its install script failed; see the log."; fi ;;
+    nix-flake)
+      if out=$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths "path:$d" 2>>"$LOG" | tail -1) \
+         && [ -n "$out" ] && profile_replace "$arg" "$out"; then
+        UPDATED+=("$arg")
+        say "$arg installed."
+      else problem "$arg did not build or install; the old version is still there."; fi ;;
     result)
       if nix-build -Q "$d" -o "$d/result" >>"$LOG" 2>&1; then
         UPDATED+=("$name")
         say "$name built."
       else problem "$name did not build; the old version is still there."; fi ;;
   esac
+}
+
+gh_json() {
+  # A public GitHub API call; uses the gh login when it works, else no login.
+  gh api "$1" 2>/dev/null || curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' "https://api.github.com/$1" 2>/dev/null
+}
+
+# Every repo of an account that is its own (not a fork), one per line.
+# The GitHub API first; its website when the API says to slow down.
+own_repos() {
+  local o=$1 page names
+  for page in 1 2 3 4 5; do
+    names=$(gh_json "users/$o/repos?per_page=100&page=$page" | python3 -c '
+import json, sys
+try: print("\n".join(r["full_name"] for r in json.load(sys.stdin) if not r.get("fork")))
+except Exception: sys.exit(1)') || break
+    [ -z "$names" ] && return 0
+    printf '%s\n' "$names"
+    [ "$(printf '%s\n' "$names" | wc -l)" -lt 100 ] && return 0
+  done
+  [ "$page" -gt 1 ] && return 0
+  for page in $(seq 1 20); do
+    names=$(curl -fsSL "https://github.com/$o?tab=repositories&type=source&page=$page" 2>/dev/null \
+      | grep -o "href=\"/$o/[A-Za-z0-9._-]*\"[^>]*itemprop=\"name codeRepository\"" | sed -E "s|href=\"/([^\"]*)\".*|\1|")
+    [ -z "$names" ] && break
+    printf '%s\n' "$names"
+    [ "$(printf '%s\n' "$names" | wc -l)" -lt 30 ] && break
+  done
+}
+
+# How a repo installs on Linux, worked out from the files it has.
+# Prints "HOW ARG", "none" when it has no Linux installer, or "error" when
+# GitHub could not be reached (then it is asked again next time).
+how_to_install() {
+  local full=$1 raw="https://raw.githubusercontent.com/$1/HEAD" f code
+  has() {
+    code=$(curl -sIL -o /dev/null -w '%{http_code}' --max-time 20 "$raw/$1" 2>/dev/null)
+    case $code in 200) return 0 ;; 404) return 1 ;; *) echo error; return 2 ;; esac
+  }
+  needs_nix() { curl -fsSL --max-time 20 "$raw/$1" 2>/dev/null | grep -q 'nix-build\|nix build\|nix-shell'; }
+  # scripts/build-linux.sh builds with or without Nix.
+  has scripts/build-linux.sh; case $? in 0) echo "script scripts/build-linux.sh"; return ;; 2) return ;; esac
+  for f in install-local.sh sona/install-local.sh; do
+    has "$f"; case $? in
+      0) if command -v nix-build >/dev/null || ! needs_nix "$f"; then echo "script $f"; return; fi ;;
+      2) return ;;
+    esac
+  done
+  if command -v nix-build >/dev/null; then
+    has default.nix; case $? in 0) echo "nix-profile $(basename "$full")"; return ;; 2) return ;; esac
+  fi
+  echo none
 }
 
 notify() {
@@ -161,6 +220,43 @@ if [ $PHONEONLY = 0 ]; then
 if [ -e "$HERE/.git" ] && pull "$HERE" quiet; then
   [ $CHECK = 0 ] && UPDATED+=("Daily Updater itself")
 fi
+# "linux-owners": every program on those accounts. The first run downloads
+# and installs them all; later runs update them. Which installer a repo has
+# is remembered (repos without one are looked at again after a week).
+if [ ${#LOWNERS[@]} -gt 0 ]; then
+  say "Looking for programs on ${LOWNERS[*]}."
+  METHODS=$STATE/linux-methods.txt
+  touch "$METHODS"
+  today=$(( $(date +%s) / 86400 ))
+  seen=" "
+  for line in "${COMPUTER[@]}" "${REPOS[@]}"; do
+    read -r p _ <<<"$line"; p=${p/#\~/$HOME}
+    for d in $p; do
+      u=$(git -C "$d" remote get-url origin 2>/dev/null) || u=$p
+      seen="$seen$(basename "${u%.git}") "
+    done
+  done
+  for o in "${LOWNERS[@]}"; do
+    for full in $(own_repos "$o"); do
+      name=$(basename "$full")
+      is_never "$full" && continue
+      [[ $seen == *" $name "* ]] && continue   # already handled (first account wins)
+      seen="$seen$name "
+      cached=$(grep -m1 "^$full " "$METHODS")
+      read -r _ day how arg <<<"$cached"
+      if [ -z "$cached" ] || { [ "$how" = none ] && [ $((today - day)) -ge 7 ]; }; then
+        found=$(how_to_install "$full")
+        read -r how arg <<<"${found:-error}"
+        if [ "$how" = error ]; then problem "could not look at $full; it is checked again next time."; continue; fi
+        grep -v "^$full " "$METHODS" > "$METHODS.tmp"; mv "$METHODS.tmp" "$METHODS"
+        echo "$full $today $how $arg" >> "$METHODS"
+      fi
+      [ "$how" = none ] && continue
+      REPOS+=("$full $how $arg")
+    done
+  done
+fi
+
 # "repo" lines: download the repo the first time, then treat it like a folder.
 NEWCLONES=" "
 for line in "${REPOS[@]}"; do
@@ -211,10 +307,6 @@ fi
 fi  # end of the computer part
 
 # ---------- step 2: brand-new repos ----------
-gh_json() {
-  # A public GitHub API call; uses the gh login when it works, else no login.
-  gh api "$1" 2>/dev/null || curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' "https://api.github.com/$1" 2>/dev/null
-}
 
 say "Looking for brand-new repos."
 KNOWN=$STATE/known-repos.txt
@@ -233,6 +325,19 @@ except Exception: pass')
     page=$((page + 1))
   done
 done
+if [ ! -s "$NOW" ]; then
+  # The API said to slow down: read the accounts' web pages instead.
+  for o in "${WATCH[@]}"; do
+    own_repos "$o" >> "$NOW"
+    for page in $(seq 1 20); do
+      names=$(curl -fsSL "https://github.com/$o?tab=repositories&type=fork&page=$page" 2>/dev/null \
+        | grep -o "href=\"/$o/[A-Za-z0-9._-]*\"[^>]*itemprop=\"name codeRepository\"" | sed -E "s|href=\"/([^\"]*)\".*|\\1 fork|")
+      [ -z "$names" ] && break
+      printf '%s\n' "$names" >> "$NOW"
+      [ "$(printf '%s\n' "$names" | wc -l)" -lt 30 ] && break
+    done
+  done
+fi
 # Forks are copies of someone else's repo (like Josh's copies of Carol's):
 # remember them so the phone gets each app from its own repo only.
 FORKS=$STATE/forks.txt

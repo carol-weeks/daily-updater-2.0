@@ -1,6 +1,6 @@
 # Daily Updater
 
-Daily Updater keeps programs from GitHub up to date by itself, on Windows and Linux. Once a day it installs the newest versions. When you plug in your Android phone, it updates the phone's apps right away.
+Daily Updater keeps programs from GitHub up to date by itself, on Windows, Linux and Android. Once a day it installs the newest versions. When you plug in your Android phone, it updates the phone's apps right away.
 
 Out of the box it follows the programs and apps of Josh (jhdrummer3) and Carol (carol-weeks). You can change that in its settings file.
 
@@ -12,6 +12,7 @@ Out of the box it follows the programs and apps of Josh (jhdrummer3) and Carol (
 2. That's it. It runs every day at 10 in the morning, or soon after the computer starts if it was off then.
 
 What it does on Windows:
+- The first run installs every program from the followed accounts. Every run after that updates them to the newest version.
 - Every program whose newest release has a Windows installer (`...Setup.exe`) is installed quietly. A Windows zip (`...-Windows.zip`) is unpacked into your Programs folder, with a Start menu shortcut.
 - If you plug in an Android phone with USB debugging on, the newest APK of every app goes on it. The first time, Daily Updater downloads Google's adb tool (about 7 MB). Some phones also need their maker's USB driver on Windows.
 - A notification tells you when something was updated or went wrong.
@@ -22,6 +23,19 @@ Also in the [latest release](https://github.com/jhdrummer3/daily-updater/release
 
 Your settings are in `%APPDATA%\DailyUpdater\programs.conf`, and the last report is in `%LOCALAPPDATA%\DailyUpdater\last-run.txt`.
 
+### Android
+
+1. On your phone, download [DailyUpdater.apk](https://github.com/jhdrummer3/daily-updater/releases/latest/download/DailyUpdater.apk) and open it. If Android asks, allow your browser to install apps. It needs Android 8 or newer.
+2. Open Daily Updater and press **Allow installing apps**, then turn on "Allow from this source" and go back.
+3. Press **Check and update now**. After that it checks once a day by itself, on Wi-Fi.
+
+What it does on Android:
+- The first check installs every app from the followed GitHub accounts. After that, each check updates them to the newest version and adds new apps. Turn off "Also install apps I don't have yet" to only update the apps already on the phone.
+- It reads only a few kilobytes of each app on GitHub to see if it is newer, so it doesn't use much data. The whole app downloads only when there is an update.
+- Android asks you to confirm an update the first time Daily Updater updates an app. After that, on Android 12 and newer, it can update that app by itself.
+- An app signed with a different key than the copy on your phone is skipped, never removed.
+- Everything works with TalkBack.
+
 ### Linux
 
 Run this in a terminal:
@@ -31,7 +45,7 @@ Run this in a terminal:
 It needs git and systemd. adb (package android-tools) is needed only for the phone. Nothing is installed for other users, and no root is needed.
 
 What it does on Linux:
-- For each `repo` line in the settings, it downloads that repo the first time, then gets its newest code and runs its install script. Out of the box that is Sona Computer Academy.
+- The first run downloads and installs every program from the followed accounts (`linux-owners`). Every run after that updates them to the newest version from GitHub. It works out how each program installs: its own install script, or Nix where you have Nix. Programs with no Linux installer are skipped.
 - Folders you already have can be kept up to date too (`computer` lines), including Nix builds.
 - Android phone apps work the same as on Windows.
 
@@ -49,7 +63,8 @@ Your settings are in `~/.config/daily-updater/programs.conf`, and the last repor
 
 The settings file explains every line. In short:
 - `windows-owners`: GitHub accounts whose Windows programs are installed (Windows).
-- `repo`: one repo to download and install, and how (Linux).
+- `linux-owners`: GitHub accounts whose programs are installed (Linux).
+- `repo`: one more repo to download and install, and how (Linux).
 - `android-owners`: GitHub accounts whose Android apps go on your phone.
 - `phone-usb`: only update this phone. Leave it empty for any phone.
 - `never`: names that are never installed.
@@ -66,6 +81,7 @@ The settings file explains every line. In short:
 
 - `daily-updater.sh`, `phone-watcher.sh`, `install.sh`, `get-daily-updater.sh`: the Linux version.
 - `windows/daily-updater.ps1` and the `.cmd` files: the Windows version.
+- `android/`: the Android app. Build it with `cd android && nix-shell sdk.nix --run ./build.sh`.
 - `programs.conf`: the starter settings.
 
 ## License
