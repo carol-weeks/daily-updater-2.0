@@ -32,6 +32,13 @@ for a in "$@"; do
   esac
 done
 
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin) echo "Daily Updater does not support Mac."; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*) echo "This is the Linux version. On Windows, use install-windows.cmd from the GitHub release page."; exit 1 ;;
+  *) echo "This is the Linux version, and this computer is $(uname -s). Daily Updater runs on Linux and Windows."; exit 1 ;;
+esac
+
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
 if [ $PHONEONLY = 1 ]; then
@@ -48,7 +55,7 @@ problem() { say "Problem: $*"; PROBLEMS+=("$*"); }
 NIX="nix --extra-experimental-features nix-command"
 
 # ---------- read the settings ----------
-COMPUTER=() REPOS=() LOWNERS=() OWNERS=() WATCH=() NEVER=() PHONE_USB="" PHONE_WIFI=""
+COMPUTER=() REPOS=() LOWNERS=() RELEASES_LINUX=() OWNERS=() WATCH=() NEVER=() PHONE_USB="" PHONE_WIFI=""
 while read -r kind rest; do
   case $kind in
     ''|'#'*) ;;
@@ -185,6 +192,91 @@ except Exception: sys.exit(1)') || break
   done
 }
 
+# NixOS? (DAILY_UPDATER_NIXOS=0 or 1 overrides it, for testing.)
+is_nixos() { [ "${DAILY_UPDATER_NIXOS:-$([ -e /etc/NIXOS ] && echo 1 || echo 0)}" = 1 ]; }
+
+# The newest release's tag of a repo, from the website (no API needed).
+latest_tag() {
+  curl -sIL -o /dev/null -w '%{url_effective}' --max-time 20 "https://github.com/$1/releases/latest" 2>/dev/null \
+    | sed -n 's|.*/releases/tag/\([^/?#]*\).*|\1|p'
+}
+# Is version $1 newer than version $2? (v1.5.1 is newer than v1.5.0)
+newer() {
+  local a=${1#[vV]} b=${2#[vV]}
+  [ "$a" != "$b" ] && [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -1)" = "$a" ]
+}
+# The ready-made Linux download in a release, for this computer's processor:
+# prints "NAME URL", or nothing. Windows, Mac and Android files are never used.
+linux_asset() {
+  local full=$1 tag=$2 m line low
+  m=$(uname -m)
+  curl -fsSL --max-time 30 "https://github.com/$full/releases/expanded_assets/$tag" 2>/dev/null \
+    | grep -o 'href="/[^"]*/releases/download/[^"]*"' | sed 's|href="||; s|"$||' | while read -r line; do
+      low=$(basename "$line" | tr 'A-Z' 'a-z')
+      case $low in *windows*|*win32*|*win64*|*.exe|*.msi|*mac*|*darwin*|*osx*|*.dmg|*.apk|*source*|*-src*) continue ;; esac
+      case $low in *.appimage) ;; *linux*.tar.gz|*linux*.tgz|*linux*.tar.xz|*linux*.zip) ;; *) continue ;; esac
+      case $low in
+        *aarch64*|*arm64*) [ "$m" = aarch64 ] || continue ;;
+        *x86_64*|*amd64*|*x64*) [ "$m" = x86_64 ] || continue ;;
+        *) [ "$m" = x86_64 ] || continue ;;   # no processor named: these are built for x86_64
+      esac
+      echo "$(basename "$line") https://github.com$line"
+      break
+    done
+}
+
+# Install a ready-made Linux download: unpack it into its own folder, and add
+# a command and a menu entry.
+APPS=${XDG_DATA_HOME:-$HOME/.local/share}/daily-updater/apps
+install_release() {
+  local full=$1 tag=$2 asset=$3 url=$4 name tmp x exe want title cat
+  name=$(basename "$full")
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/daily-updater.XXXXXX")
+  if ! curl -fsSL --retry 3 -o "$tmp/$asset" "$url"; then rm -rf "$tmp"; return 1; fi
+  x=$tmp/unpacked; mkdir -p "$x"
+  case $asset in
+    *.AppImage|*.appimage) cp "$tmp/$asset" "$x/$name.AppImage"; chmod +x "$x/$name.AppImage" ;;
+    *.zip) unzip -q "$tmp/$asset" -d "$x" || { rm -rf "$tmp"; return 1; } ;;
+    *) tar xf "$tmp/$asset" -C "$x" || { rm -rf "$tmp"; return 1; } ;;
+  esac
+  # One folder inside: use that folder.
+  if [ "$(ls -A "$x" | wc -l)" = 1 ] && [ -d "$x/$(ls -A "$x")" ]; then x="$x/$(ls -A "$x")"; fi
+  want=$(echo "$name" | tr -dc 'A-Za-z0-9' | tr 'A-Z' 'a-z')
+  exe=""
+  while read -r f; do
+    [ -n "$exe" ] || exe=$f
+    [ "$(basename "$f" | sed 's/\.[Aa]pp[Ii]mage$//' | tr -dc 'A-Za-z0-9' | tr 'A-Z' 'a-z')" = "$want" ] && { exe=$f; break; }
+  done < <(find "$x" -maxdepth 2 -type f -perm -u+x ! -name '*.sh' ! -name '*.so*' | sort)
+  # No ready-made program inside, but a GTK program started by gjs (like
+  # many of these): install it with a small start file.
+  if [ -z "$exe" ] && [ -f "$x/linux/main.js" ]; then
+    command -v gjs >/dev/null || { rm -rf "$tmp"; return 3; }
+    printf '#!/bin/sh\nexec gjs "%s/linux/main.js" "$@"\n' "$APPS/$name" > "$x/start-$name"
+    chmod +x "$x/start-$name"
+    exe=$x/start-$name
+  fi
+  if [ -z "$exe" ]; then rm -rf "$tmp"; return 2; fi
+  rm -rf "$APPS/$name"; mkdir -p "$APPS" "$HOME/.local/bin" "$DATAHOME/applications"
+  mv "$x" "$APPS/$name"
+  exe=$APPS/$name/${exe#$x/}
+  ln -sfn "$exe" "$HOME/.local/bin/$name"
+  title=$(echo "$name" | sed 's/-/ /g; s/\b\(.\)/\u\1/g')
+  case $name in *game*|*shooter*|*rescue*|*adventure*|*quiz*|*arcade*|*dash*|*mystery*|*scramble*|*heroes*|*pals*|*fantasy*|*world*) cat="Game;" ;; *) cat="Utility;" ;; esac
+  icon=""
+  # The program's own menu entry and icon, when it has them.
+  local own; own=$(find "$APPS/$name" -maxdepth 2 -name '*.desktop' | head -1)
+  if [ -n "$own" ]; then
+    t=$(sed -n 's/^Name=//p' "$own" | head -1); [ -n "$t" ] && title=$t
+    t=$(sed -n 's/^Categories=//p' "$own" | head -1); [ -n "$t" ] && cat=$t
+  fi
+  t=$(find "$APPS/$name" -maxdepth 2 \( -name '*.svg' -o -name '*.png' \) ! -path '*/sounds/*' | head -1); [ -n "$t" ] && icon=$t
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nPath=%s\nTerminal=false\nCategories=%s\n' \
+    "$title" "$exe" "$(dirname "$exe")" "$cat" > "$DATAHOME/applications/daily-updater-$name.desktop"
+  [ -n "$icon" ] && echo "Icon=$icon" >> "$DATAHOME/applications/daily-updater-$name.desktop"
+  rm -rf "$tmp"
+}
+DATAHOME=${XDG_DATA_HOME:-$HOME/.local/share}
+
 # How a repo installs on Linux, worked out from the files it has.
 # Prints "HOW ARG", "none" when it has no Linux installer, or "error" when
 # GitHub could not be reached (then it is asked again next time).
@@ -195,8 +287,13 @@ how_to_install() {
     case $code in 200) return 0 ;; 404) return 1 ;; *) echo error; return 2 ;; esac
   }
   needs_nix() { curl -fsSL --max-time 20 "$raw/$1" 2>/dev/null | grep -q 'nix-build\|nix build\|nix-shell'; }
-  # scripts/build-linux.sh builds with or without Nix.
+  local tag; tag=$(latest_tag "$full")
+  release() { [ -n "$tag" ] && [ -n "$(linux_asset "$full" "$tag")" ]; }
+  # A ready-made Linux download is used first, except on NixOS, where such
+  # programs often cannot find their libraries; there the source comes first.
+  # scripts/build-linux.sh is a Linux installer that works with or without Nix.
   has scripts/build-linux.sh; case $? in 0) echo "script scripts/build-linux.sh"; return ;; 2) return ;; esac
+  if ! is_nixos && release; then echo "release-linux"; return; fi
   for f in install-local.sh sona/install-local.sh; do
     has "$f"; case $? in
       0) if command -v nix-build >/dev/null || ! needs_nix "$f"; then echo "script $f"; return; fi ;;
@@ -206,6 +303,7 @@ how_to_install() {
   if command -v nix-build >/dev/null; then
     has default.nix; case $? in 0) echo "nix-profile $(basename "$full")"; return ;; 2) return ;; esac
   fi
+  if is_nixos && release; then echo "release-linux"; return; fi
   echo none
 }
 
@@ -236,26 +334,71 @@ if [ ${#LOWNERS[@]} -gt 0 ]; then
       seen="$seen$(basename "${u%.git}") "
     done
   done
+  # Every program on the accounts. The same program on two accounts: the one
+  # with the newest release wins (the first account when they are equal).
+  declare -A CAND=()
+  ORDER=()
   for o in "${LOWNERS[@]}"; do
     for full in $(own_repos "$o"); do
       name=$(basename "$full")
       is_never "$full" && continue
-      [[ $seen == *" $name "* ]] && continue   # already handled (first account wins)
-      seen="$seen$name "
-      cached=$(grep -m1 "^$full " "$METHODS")
-      read -r _ day how arg <<<"$cached"
-      if [ -z "$cached" ] || { [ "$how" = none ] && [ $((today - day)) -ge 7 ]; }; then
-        found=$(how_to_install "$full")
-        read -r how arg <<<"${found:-error}"
-        if [ "$how" = error ]; then problem "could not look at $full; it is checked again next time."; continue; fi
-        grep -v "^$full " "$METHODS" > "$METHODS.tmp"; mv "$METHODS.tmp" "$METHODS"
-        echo "$full $today $how $arg" >> "$METHODS"
-      fi
-      [ "$how" = none ] && continue
-      REPOS+=("$full $how $arg")
+      [ "$name" = daily-updater ] && continue  # Daily Updater keeps itself up to date
+      [[ $seen == *" $name "* ]] && continue   # a folder you already have
+      [ -z "${CAND[$name]:-}" ] && ORDER+=("$name")
+      CAND[$name]="${CAND[$name]:-}$full "
     done
   done
+  for name in "${ORDER[@]}"; do
+    read -ra all <<<"${CAND[$name]}"
+    full=${all[0]}
+    if [ ${#all[@]} -gt 1 ]; then
+      besttag=$(latest_tag "$full")
+      for f in "${all[@]:1}"; do
+        t=$(latest_tag "$f")
+        if [ -n "$t" ] && { [ -z "$besttag" ] || newer "$t" "$besttag"; }; then full=$f; besttag=$t; fi
+      done
+    fi
+    cached=$(grep -m1 "^$full " "$METHODS")
+    read -r _ day how arg <<<"$cached"
+    if [ -z "$cached" ] || { [ "$how" = none ] && [ $((today - day)) -ge 7 ]; }; then
+      found=$(how_to_install "$full")
+      read -r how arg <<<"${found:-error}"
+      if [ "$how" = error ]; then problem "could not look at $full; it is checked again next time."; continue; fi
+      grep -v "^$full " "$METHODS" > "$METHODS.tmp"; mv "$METHODS.tmp" "$METHODS"
+      echo "$full $today $how $arg" >> "$METHODS"
+    fi
+    case $how in
+      none) ;;
+      release-linux) RELEASES_LINUX+=("$full") ;;
+      *) REPOS+=("$full $how $arg") ;;
+    esac
+  done
 fi
+
+# Ready-made Linux downloads: installed again whenever a newer release comes.
+LREL=$STATE/linux-releases.txt
+touch "$LREL"
+for full in "${RELEASES_LINUX[@]}"; do
+  name=$(basename "$full")
+  tag=$(latest_tag "$full")
+  [ -z "$tag" ] && { problem "could not reach GitHub for $full."; continue; }
+  grep -qx "$full $tag" "$LREL" && [ $ALL = 0 ] && continue
+  asset=$(linux_asset "$full" "$tag")
+  [ -z "$asset" ] && { NOTES+=("$full $tag has no Linux download for this computer."); continue; }
+  read -r aname aurl <<<"$asset"
+  if [ $CHECK = 1 ]; then say "$name would be installed: $aname $tag."; continue; fi
+  say "Installing $name $tag ($aname)."
+  install_release "$full" "$tag" "$aname" "$aurl"; rc=$?
+  case $rc in
+    0|2)
+      grep -v "^$full " "$LREL" > "$LREL.tmp"; mv "$LREL.tmp" "$LREL"
+      echo "$full $tag" >> "$LREL"
+      if [ $rc = 0 ]; then UPDATED+=("$name $tag"); say "$name $tag installed."
+      else NOTES+=("$name $tag: its Linux download is not a ready-made program, so it was skipped."); fi ;;
+    3) NOTES+=("$name needs gjs. Install gjs (and GTK 3), and it is installed on the next run.") ;;
+    *) problem "$name $tag did not install; the old version is still there." ;;
+  esac
+done
 
 # "repo" lines: download the repo the first time, then treat it like a folder.
 NEWCLONES=" "
@@ -263,6 +406,9 @@ for line in "${REPOS[@]}"; do
   read -r full how arg <<<"$line"
   is_never "$full" && continue
   d=$SRC/$(basename "$full")
+  if [ -d "$d/.git" ] && [ "$(git -C "$d" remote get-url origin 2>/dev/null)" != "https://github.com/$full.git" ] && [ $CHECK = 0 ]; then
+    rm -rf "$d"   # a newer copy of this program is now on another account
+  fi
   if [ ! -d "$d/.git" ]; then
     if [ $CHECK = 1 ]; then say "$full would be downloaded and installed."; continue; fi
     mkdir -p "$SRC"
@@ -393,6 +539,23 @@ for a in d.get("assets", []):
         print(sys.argv[1], d["tag_name"], a["name"], a["browser_download_url"]); break' "$r" >> "$RELEASES"
     done
   done
+  # The same app on two accounts: the newest release is tried first.
+  python3 - "$RELEASES" <<'PY'
+import re, sys
+p = sys.argv[1]
+rows = [l.split() for l in open(p) if l.strip()]
+def key(apk):
+    k = apk.lower()
+    k = re.sub(r'-v?[0-9][0-9.]*\.apk$', '.apk', k)
+    return re.sub(r'-debug\.apk$', '.apk', k)
+def ver(tag):
+    return ([int(n) for n in re.findall(r'\d+', tag)] + [0] * 6)[:6]
+first = {}
+for i, r in enumerate(rows):
+    first.setdefault(key(r[2]), i)
+rows.sort(key=lambda r: (first[key(r[2])], [-n for n in ver(r[1])]))
+open(p, 'w').write(''.join(' '.join(r) + '\n' for r in rows))
+PY
   # The same app on two accounts: the same APK name, with any version number left out.
   key() { echo "$1" | tr 'A-Z' 'a-z' | sed -E 's/-v?[0-9][0-9.]*\.apk$/.apk/; s/-debug\.apk$/.apk/'; }
   TODO=()

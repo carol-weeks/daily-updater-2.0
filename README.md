@@ -4,6 +4,8 @@ Daily Updater keeps programs from GitHub up to date by itself, on Windows, Linux
 
 Out of the box it follows the programs and apps of Josh (jhdrummer3) and Carol (carol-weeks). You can change that in its settings file.
 
+Each version only gets the files made for its own system: the Windows version takes only Windows installers and Windows zips, the Linux version only Linux builds, and the phone only Android apps. Daily Updater does not support Mac. When two accounts have the same program (like Open World or Arrow Shooter), the one with the newest release is used.
+
 ## Download
 
 ### Windows
@@ -45,7 +47,9 @@ Run this in a terminal:
 It needs git and systemd. adb (package android-tools) is needed only for the phone. Nothing is installed for other users, and no root is needed.
 
 What it does on Linux:
-- The first run downloads and installs every program from the followed accounts (`linux-owners`). Every run after that updates them to the newest version from GitHub. It works out how each program installs: its own install script, or Nix where you have Nix. Programs with no Linux installer are skipped.
+- The first run downloads and installs every program from the followed accounts (`linux-owners`). Every run after that updates them to the newest version from GitHub. Programs with no Linux version are skipped.
+- It works out how each program installs, in this order: the program's own Linux build script (`scripts/build-linux.sh`), a ready-made Linux download from its newest release (like Arrow Shooter's `ArrowShooter-Linux.tar.gz`), then its install script or Nix build where you have Nix. On NixOS the Nix build comes before ready-made downloads, which often cannot find their libraries there.
+- Ready-made downloads go in `~/.local/share/daily-updater/apps`, with a command in `~/.local/bin` and a menu entry.
 - Folders you already have can be kept up to date too (`computer` lines), including Nix builds.
 - Android phone apps work the same as on Windows.
 

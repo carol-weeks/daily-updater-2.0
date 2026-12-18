@@ -128,8 +128,7 @@ final class Updater {
             boolean newApps = sp.getBoolean("newApps", true);
             String[] owners = sp.getString("owners", DEFAULT_OWNERS).trim().split("\\s+");
 
-            // 1. Every repo, every newest release APK. The first account wins
-            //    when two have the same app.
+            // 1. Every repo, every newest release APK.
             Map<String, Rel> byPkg = new LinkedHashMap<>();
             for (String owner : owners) {
                 if (owner.isEmpty()) continue;
@@ -144,7 +143,10 @@ final class Updater {
                     status(c, "Checking " + owner + ", repo " + i + " of " + rs.size() + ": " + name + ".");
                     try {
                         Rel r = release(c, repo);
-                        if (r == null || NEVER.contains(r.pkg) || byPkg.containsKey(r.pkg)) continue;
+                        if (r == null || NEVER.contains(r.pkg)) continue;
+                        // The same app on two accounts: the higher version wins.
+                        Rel had = byPkg.get(r.pkg);
+                        if (had != null && had.versionCode >= r.versionCode) continue;
                         byPkg.put(r.pkg, r);
                     } catch (IOException e) { problems.add("Could not check " + repo + ": " + e.getMessage()); }
                 }

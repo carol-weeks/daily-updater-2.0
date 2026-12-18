@@ -17,6 +17,13 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+$IsWin = [Environment]::OSVersion.Platform -eq 'Win32NT'
+# This is the Windows version. (DAILY_UPDATER_TEST lets it run elsewhere for testing.)
+if (-not $IsWin -and -not $env:DAILY_UPDATER_TEST) {
+    if ($IsMacOS) { Write-Host 'Daily Updater does not support Mac.' }
+    else { Write-Host 'This is the Windows version. On Linux, use get-daily-updater.sh from the GitHub page.' }
+    exit 1
+}
 $Raw = 'https://raw.githubusercontent.com/jhdrummer3/daily-updater/main'
 $App = if ($env:DAILY_UPDATER_HOME) { $env:DAILY_UPDATER_HOME } else { Join-Path $env:LOCALAPPDATA 'DailyUpdater' }
 $ConfDir = if ($env:DAILY_UPDATER_CONFDIR) { $env:DAILY_UPDATER_CONFDIR } else { Join-Path $env:APPDATA 'DailyUpdater' }
@@ -24,7 +31,6 @@ $Conf = Join-Path $ConfDir 'programs.conf'
 $State = Join-Path $App 'state'
 $Log = Join-Path $App 'log.txt'
 $Programs = if ($env:DAILY_UPDATER_PROGRAMS) { $env:DAILY_UPDATER_PROGRAMS } else { Join-Path $env:LOCALAPPDATA 'Programs' }
-$IsWin = [Environment]::OSVersion.Platform -eq 'Win32NT'
 New-Item -ItemType Directory -Force -Path $App, $State, $ConfDir | Out-Null
 
 $Updated = New-Object System.Collections.ArrayList
@@ -264,6 +270,13 @@ function Get-Release($r) {
 function Get-AppKey($Name) {
     ($Name.ToLower() -replace '-v?[0-9][0-9.]*(?=[-.])', '' -replace '-debug(?=\.apk$)', '' -replace '-(setup\.exe|windows\.zip|win64\.zip|win\.zip)$', '' -replace '\.apk$', '')
 }
+# Is version $A newer than version $B? (v1.5.1 is newer than v1.5.0)
+function Test-Newer($A, $B) {
+    $x = @([regex]::Matches("$A", '\d+') | ForEach-Object { [long]$_.Value }) + @(0, 0, 0, 0, 0, 0)
+    $y = @([regex]::Matches("$B", '\d+') | ForEach-Object { [long]$_.Value }) + @(0, 0, 0, 0, 0, 0)
+    for ($i = 0; $i -lt 6; $i++) { if ($x[$i] -ne $y[$i]) { return $x[$i] -gt $y[$i] } }
+    return $false
+}
 function Read-Done($File) { $p = Join-Path $State $File; if (Test-Path $p) { @(Get-Content $p) } else { @() } }
 function Add-Done($File, $Line) { if (-not $Check) { Add-Content -Path (Join-Path $State $File) -Value $Line } }
 
@@ -309,19 +322,27 @@ if (-not $PhoneOnly -and ($WinOwners.Count -or $WinRepos.Count)) {
     $Seen = @{}
     $Todo = New-Object System.Collections.ArrayList
     $Order = @($WinOwners + ($WinRepos | ForEach-Object { ($_ -split '/')[0] }) | Select-Object -Unique)
+    # Only Windows files: a Windows installer or a Windows zip, never Linux,
+    # Mac or Android files. The same program on two accounts: the newest
+    # release wins (the first account when they are equal).
+    $Best = [ordered]@{}
     foreach ($o in $Order) {
         foreach ($r in ($Repos | Where-Object { $_.owner -eq $o })) {
             if (-not ($WinOwners -contains $o) -and -not ($WinRepos -contains $r.full_name)) { continue }
+            if ($r.full_name -match '/daily-updater$') { continue }  # it keeps itself up to date
             $rel = Get-Release $r
             if (-not $rel.tag) { continue }
-            $a = @($rel.assets | Where-Object { $_.name -match '(?i)setup.*\.exe$' }) + @($rel.assets | Where-Object { $_.name -match '(?i)(windows|win64|win).*\.zip$' })
+            $win = @($rel.assets | Where-Object { $_.name -notmatch '(?i)(linux|mac|darwin|osx|android|source|\.apk$)' })
+            $a = @($win | Where-Object { $_.name -match '(?i)setup.*\.exe$' }) + @($win | Where-Object { $_.name -match '(?i)(windows|win64|win32|-win)[^/]*\.zip$' })
             if ($a.Count -eq 0) { continue }
             $k = Get-AppKey $a[0].name
-            if ($Seen[$k]) { continue }
-            $Seen[$k] = $true
-            if ($Done -contains "$($r.full_name) $($rel.tag)") { continue }
-            [void]$Todo.Add(@($r.full_name, $rel.tag, $a[0]))
+            $c = @($r.full_name, $rel.tag, $a[0])
+            if (-not $Best.Contains($k) -or (Test-Newer $rel.tag $Best[$k][1])) { $Best[$k] = $c }
         }
+    }
+    foreach ($c in $Best.Values) {
+        if ($Done -contains "$($c[0]) $($c[1])") { continue }
+        [void]$Todo.Add($c)
     }
     if ($Todo.Count -eq 0) { Say 'Every Windows program is up to date.' }
     $Tmp = Join-Path ([IO.Path]::GetTempPath()) ('daily-updater-' + [Guid]::NewGuid().ToString('N'))
@@ -353,6 +374,8 @@ if (-not $NoPhone -and $AndroidOwners.Count) {
             if ($rel.tag -and $apk) { [void]$Releases.Add(@($r.full_name, $rel.tag, $apk)) }
         }
     }
+    # The same app on two accounts: the newest release is tried first.
+    $Releases = @($Releases | Sort-Object -Property @{ Expression = { Get-AppKey $_[2].name } }, @{ Expression = { $t = @([regex]::Matches($_[1], '\d+') | ForEach-Object { '{0:D8}' -f [long]$_.Value }); ($t + @('00000000') * 6)[0..5] -join '.' }; Descending = $true })
     $Have = @{}
     foreach ($x in $Releases) { if ($Done -contains "$($x[0]) $($x[1])") { $Have[(Get-AppKey $x[2].name)] = $true } }
     foreach ($x in $Releases) { if (-not $Have[(Get-AppKey $x[2].name)]) { [void]$PhoneTodo.Add($x) } }
