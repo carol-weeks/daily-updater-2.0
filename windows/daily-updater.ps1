@@ -111,6 +111,10 @@ foreach ($line in Get-Content $Conf) {
         'phone-wifi' { if ($rest.Count) { $PhoneWifi = $rest[0] } }
     }
 }
+# Your settings file is a copy made on the first day, so it misses names added
+# to the never list later. These always count too (keep them the same as the
+# never line in programs.conf).
+$Never = @($Never) + @('open-road-trucker', 'road-ready', 'lifepulse-atlas', 'com.carolweeks.lifepulse', 'pet-pals', 'com.carolweeks.petpals')
 function Test-Never($Name) { $Never -contains (($Name -split '/')[-1]).ToLower() }
 
 # ---------- adb, for the phone ----------

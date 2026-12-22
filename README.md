@@ -46,9 +46,13 @@ Run this in a terminal:
 
 It needs git and systemd. adb (package android-tools) is needed only for the phone. Nothing is installed for other users, and no root is needed.
 
+If you set up Daily Updater on Linux before version 1.4.0, run that line once more. Older versions could not start their daily run on most Linux systems other than NixOS. From 1.4.0 on, Daily Updater fixes its own setup whenever it updates itself.
+
 What it does on Linux:
 - The first run downloads and installs every program from the followed accounts (`linux-owners`). Every run after that updates them to the newest version from GitHub. Programs with no Linux version are skipped.
 - It works out how each program installs, in this order: the program's own Linux build script (`scripts/build-linux.sh`), a ready-made Linux download from its newest release (like Arrow Shooter's `ArrowShooter-Linux.tar.gz`), then its install script or Nix build where you have Nix. On NixOS the Nix build comes before ready-made downloads, which often cannot find their libraries there.
+- Programs it downloads itself always follow GitHub exactly, in `~/.local/share/daily-updater/programs`.
+- It reads releases from the GitHub website, so it works without a GitHub login. (Without a login, GitHub's API answers only 60 questions an hour.)
 - Ready-made downloads go in `~/.local/share/daily-updater/apps`, with a command in `~/.local/bin` and a menu entry.
 - Folders you already have can be kept up to date too (`computer` lines), including Nix builds.
 - Android phone apps work the same as on Windows.
@@ -78,7 +82,7 @@ The settings file explains every line. In short:
 - It never uninstalls a program, from the computer or the phone.
 - It never changes a folder with unsaved changes, or one with its own commits that are not on GitHub (Linux).
 - It never runs a system update, and never needs administrator or root rights.
-- If an install fails, the old version stays.
+- If an install fails, the old version stays, and it is tried again on the next run.
 - Copies of someone else's repo (forks) are skipped, so each app comes from its own repo.
 
 ## Files

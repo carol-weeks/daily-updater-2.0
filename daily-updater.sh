@@ -40,6 +40,9 @@ case "$(uname -s)" in
 esac
 
 mkdir -p "$STATE"
+if [ -n "${DAILY_UPDATER_RESTARTED:-}" ] && { : >&9; } 2>/dev/null; then
+  :   # the new version after a self-update: it still holds the lock
+else
 exec 9>"$STATE/lock"
 if [ $PHONEONLY = 1 ]; then
   # The phone was just plugged in: wait for a running update to finish first.
@@ -47,6 +50,7 @@ if [ $PHONEONLY = 1 ]; then
 elif ! flock -n 9; then
   echo "Daily Updater is already running. Try again when it is finished."
   exit 0
+fi
 fi
 
 UPDATED=() PROBLEMS=() NOTES=() TODO=()
@@ -69,7 +73,14 @@ while read -r kind rest; do
     phone-wifi) PHONE_WIFI=$rest ;;
   esac
 done < "$CONF"
-
+# Your settings file is a copy made on the first day, so it does not get
+# names added to the never list later. The never list that comes with Daily
+# Updater always counts too.
+if [ "$CONF" != "$HERE/programs.conf" ] && [ -f "$HERE/programs.conf" ]; then
+  read -ra more <<<"$(awk '$1 == "never" {$1 = ""; print}' "$HERE/programs.conf")"
+  NEVER+=("${more[@]}")
+fi
+NEVER=("${NEVER[@],,}")
 # A short name for a folder, for the report.
 short() { case $1 in "$SRC"/*) basename "$1" ;; *) echo "${1#$HOME/}" ;; esac; }
 
@@ -117,12 +128,26 @@ pull() {
   fi
   here=$(git -C "$d" rev-parse HEAD); there=$(git -C "$d" rev-parse "$up")
   [ "$here" = "$there" ] && return 1
-  if ! git -C "$d" merge-base --is-ancestor "$here" "$there"; then
+  # Folders Daily Updater downloaded itself are its own copies: they always
+  # follow GitHub, even when GitHub's history was rewritten or an install
+  # script changed a file in them. Before, such a copy got stuck for good.
+  local own=0
+  case $d in "$SRC"/*) own=1 ;; esac
+  if [ $own = 0 ] && ! git -C "$d" merge-base --is-ancestor "$here" "$there"; then
     NOTES+=("$name has its own commits that are not on GitHub, so it was left alone.")
     return 1
   fi
-  if [ -n "$(git -C "$d" status --porcelain --untracked-files=no)" ]; then
+  if [ $own = 0 ] && [ -n "$(git -C "$d" status --porcelain --untracked-files=no)" ]; then
     NOTES+=("$name has unsaved changes, so new code was not pulled in.")
+    return 1
+  fi
+  if [ $own = 1 ]; then
+    if [ $CHECK = 1 ]; then say "$name has new code."; return 0; fi
+    if git -C "$d" reset --hard --quiet "$up" 2>>"$LOG"; then
+      say "$name: now has the newest code from GitHub."
+      return 0
+    fi
+    problem "could not pull new code into $name."
     return 1
   fi
   if [ $CHECK = 1 ]; then
@@ -153,32 +178,34 @@ print(" ".join(e.get("storePaths", [])) if e else "")' "$name")
   return 1
 }
 
+# Returns 1 when the install failed, so it is tried again on the next run.
 install_one() {
   local d=$1 how=$2 arg=${3:-} name=$(short "$1") out
-  [ $CHECK = 1 ] && { say "$name would be reinstalled ($how)."; return; }
+  [ $CHECK = 1 ] && { say "$name would be reinstalled ($how)."; return 0; }
   case $how in
     nix-profile)
       if out=$(nix-build -Q "$d" --no-out-link 2>>"$LOG") && profile_replace "$arg" "$out"; then
         UPDATED+=("$arg")
         say "$arg installed."
-      else problem "$arg did not build or install; the old version is still there."; fi ;;
+      else problem "$arg did not build or install; the old version is still there."; return 1; fi ;;
     script)
       if (cd "$d" && bash "$arg") >>"$LOG" 2>&1; then
         UPDATED+=("$name")
         say "$name installed with $arg."
-      else problem "$name: its install script failed; see the log."; fi ;;
+      else problem "$name: its install script failed; see the log."; return 1; fi ;;
     nix-flake)
       if out=$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths "path:$d" 2>>"$LOG" | tail -1) \
          && [ -n "$out" ] && profile_replace "$arg" "$out"; then
         UPDATED+=("$arg")
         say "$arg installed."
-      else problem "$arg did not build or install; the old version is still there."; fi ;;
+      else problem "$arg did not build or install; the old version is still there."; return 1; fi ;;
     result)
       if nix-build -Q "$d" -o "$d/result" >>"$LOG" 2>&1; then
         UPDATED+=("$name")
         say "$name built."
-      else problem "$name did not build; the old version is still there."; fi ;;
+      else problem "$name did not build; the old version is still there."; return 1; fi ;;
   esac
+  return 0
 }
 
 gh_json() {
@@ -329,9 +356,17 @@ notify() {
 CAROL_CHANGED=0 CAROL_SEEN=0
 if [ $PHONEONLY = 0 ]; then
 # Daily Updater keeps itself up to date too.
-if [ -e "$HERE/.git" ] && pull "$HERE" quiet; then
-  [ $CHECK = 0 ] && UPDATED+=("Daily Updater itself")
+if [ -z "${DAILY_UPDATER_RESTARTED:-}" ] && [ -e "$HERE/.git" ] && pull "$HERE" quiet && [ $CHECK = 0 ]; then
+  # Write the timer files again (they may have been fixed too), then go on
+  # with the new version, so its fixes count from this run on.
+  UNITS=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+  if grep -qxF "ExecStart=$HERE/daily-updater.sh" "$UNITS/daily-updater.service" 2>/dev/null; then
+    bash "$HERE/install.sh" quiet >>"$LOG" 2>&1 || problem "could not set up the new timer files; see the log."
+  fi
+  say "Daily Updater updated itself. Starting the new version."
+  DAILY_UPDATER_RESTARTED=1 exec "$HERE/daily-updater.sh" "$@"
 fi
+[ -n "${DAILY_UPDATER_RESTARTED:-}" ] && [ $CHECK = 0 ] && UPDATED+=("Daily Updater itself")
 # "linux-owners": every program on those accounts. The first run downloads
 # and installs them all; later runs update them. Which installer a repo has
 # is remembered (repos without one are looked at again after a week).
@@ -436,6 +471,8 @@ for line in "${REPOS[@]}"; do
   COMPUTER+=("$d $how $arg")
 done
 say "Checking your program folders for new code."
+RETRY=$STATE/retry.txt
+touch "$RETRY"
 for line in "${COMPUTER[@]}"; do
   read -r path how arg <<<"$line"
   path=${path/#\~/$HOME}
@@ -445,10 +482,18 @@ for line in "${COMPUTER[@]}"; do
     quiet=""; [ "$d" != "$path" ] && quiet=quiet
     pull "$d" $quiet && changed=1
     [[ $NEWCLONES == *" $d "* ]] && changed=1
+    grep -qxF "$d" "$RETRY" && changed=1   # its install failed last time
     case $how in
       carol) CAROL_SEEN=1; [ $changed = 1 ] && CAROL_CHANGED=1 ;;
       pull-only) [ $changed = 1 ] && [ $CHECK = 0 ] && UPDATED+=("$(short "$d") (code only)") ;;
-      *) { [ $changed = 1 ] || [ $ALL = 1 ]; } && install_one "$d" "$how" "$arg" ;;
+      *)
+        if [ $changed = 1 ] || [ $ALL = 1 ]; then
+          if install_one "$d" "$how" "$arg"; then
+            [ $CHECK = 0 ] && { grep -vxF "$d" "$RETRY" > "$RETRY.tmp"; mv "$RETRY.tmp" "$RETRY"; }
+          else
+            grep -qxF "$d" "$RETRY" || echo "$d" >> "$RETRY"
+          fi
+        fi ;;
     esac
   done
 done
@@ -501,8 +546,9 @@ fi
 # Forks are copies of someone else's repo (like Josh's copies of Carol's):
 # remember them so the phone gets each app from its own repo only.
 FORKS=$STATE/forks.txt
+[ $CHECK = 1 ] && FORKS=$STATE/forks.check   # check only: leave the real list alone
 if [ -s "$NOW" ]; then
-  [ $CHECK = 0 ] && awk '$2 == "fork" {print $1}' "$NOW" | sort -u > "$FORKS"
+  awk '$2 == "fork" {print $1}' "$NOW" | sort -u > "$FORKS"
   awk '{print $1}' "$NOW" | sort -u > "$NOW.tmp" && mv "$NOW.tmp" "$NOW"
 fi
 if [ -s "$NOW" ]; then
@@ -513,7 +559,7 @@ if [ -s "$NOW" ]; then
   fi
   if [ $CHECK = 0 ]; then mv "$NOW" "$KNOWN"; REPOLIST=$KNOWN; else REPOLIST=$NOW; fi
 else
-  problem "could not get the list of repos from GitHub."
+  [ ${#WATCH[@]} -gt 0 ] && problem "could not get the list of repos from GitHub."
   REPOLIST=$KNOWN
 fi
 
@@ -535,22 +581,36 @@ find_phone() {
 
 ANDROID_STATE=$STATE/android-installed.txt
 touch "$ANDROID_STATE"
-if [ $PHONE = 1 ] && [ ${#OWNERS[@]} -gt 0 ]; then
+if [ $PHONE = 1 ] && [ ${#OWNERS[@]} -gt 0 ] && [ $CHECK = 0 ] && ! command -v adb >/dev/null; then
+  say "adb is not installed, so the phone part was skipped. Install android-tools (or adb) to turn it on."
+elif [ $PHONE = 1 ] && [ ${#OWNERS[@]} -gt 0 ]; then
   say "Looking for new Android releases."
   # One line per app: owner/repo tag apk-name url, newest release only.
   RELEASES=$STATE/android-releases.txt
   : > "$RELEASES"
+  # Each repo's newest release is read from the GitHub website, not its API:
+  # without a GitHub login the API answers only 60 questions an hour, fewer
+  # than there are repos, so the rest looked like they had no new apps.
+  # The file list of a release is read only when its tag is new.
+  APKCACHE=$STATE/android-release-cache.txt
+  touch "$APKCACHE"
   for o in "${OWNERS[@]}"; do
     for r in $(grep "^$o/" "$REPOLIST" 2>/dev/null); do
       is_never "$r" && continue
       grep -qx "$r" "$FORKS" 2>/dev/null && continue
-      gh_json "repos/$r/releases/latest" | python3 -c '
-import json, sys
-try: d = json.load(sys.stdin)
-except Exception: sys.exit()
-for a in d.get("assets", []):
-    if a["name"].lower().endswith(".apk"):
-        print(sys.argv[1], d["tag_name"], a["name"], a["browser_download_url"]); break' "$r" >> "$RELEASES"
+      tag=$(latest_tag "$r")
+      [ -z "$tag" ] && continue          # no release
+      line=$(grep -m1 "^$r $tag " "$APKCACHE")
+      if [ -z "$line" ]; then
+        page=$(curl -fsSL --retry 2 --max-time 30 "https://github.com/$r/releases/expanded_assets/$tag" 2>/dev/null) \
+          || { problem "could not reach GitHub for $r."; continue; }
+        apk=$(grep -o 'href="/[^"]*/releases/download/[^"]*\.apk"' <<<"$page" | head -1 | sed 's|href="||; s|"$||')
+        if [ -n "$apk" ]; then line="$r $tag $(basename "$apk") https://github.com$apk"; else line="$r $tag -"; fi
+        grep -v "^$r " "$APKCACHE" > "$APKCACHE.tmp"; mv "$APKCACHE.tmp" "$APKCACHE"
+        echo "$line" >> "$APKCACHE"
+      fi
+      read -r _ _ apkname _ <<<"$line"
+      [ "$apkname" = - ] || echo "$line" >> "$RELEASES"
     done
   done
   # The same app on two accounts: the newest release is tried first.
@@ -632,7 +692,7 @@ PY
   fi
 fi
 
-rm -f "$STATE/known-repos.new"
+rm -f "$STATE/known-repos.new" "$STATE/forks.check"
 
 # ---------- the report ----------
 SUMMARY=$STATE/last-run.txt

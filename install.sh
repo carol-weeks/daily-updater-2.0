@@ -5,6 +5,8 @@
 # "daily-updater" for running it by hand. No administrator needed.
 #   ./install.sh          set it up (or update the setup)
 #   ./install.sh remove   take the timer and command away again
+#   ./install.sh quiet    only rewrite the timer files (Daily Updater does
+#                         this itself after it updates itself)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 UNITS=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
@@ -19,6 +21,11 @@ if [ "${1:-}" = remove ]; then
 fi
 
 mkdir -p "$UNITS" "$BIN"
+# The programs it needs (bash, git, curl, python3, adb, nix) can be in any of
+# these places: the usual Linux ones, the user's own, and Nix and NixOS ones.
+# Without /usr/bin and /bin the daily run could not even start on Ubuntu,
+# Debian, Fedora or Mint.
+RUNPATH=$HOME/.local/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/etc/profiles/per-user/$USER/bin:/run/wrappers/bin:/run/current-system/sw/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ln -sfn "$HERE/daily-updater.sh" "$BIN/daily-updater"
 CONFDIR=${XDG_CONFIG_HOME:-$HOME/.config}/daily-updater
 if [ ! -f "$CONFDIR/programs.conf" ]; then
@@ -36,7 +43,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=$HERE/daily-updater.sh
-Environment=PATH=$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:/run/wrappers/bin:/run/current-system/sw/bin
+Environment=PATH=$RUNPATH
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=3h
@@ -61,7 +68,7 @@ Description=Daily Updater phone watcher: update the phone's apps when it is plug
 
 [Service]
 ExecStart=$HERE/phone-watcher.sh
-Environment=PATH=$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:/run/wrappers/bin:/run/current-system/sw/bin
+Environment=PATH=$RUNPATH
 Restart=always
 RestartSec=30
 Nice=10
@@ -72,6 +79,13 @@ EOF
 
 systemctl --user daemon-reload
 systemctl --user enable --now daily-updater.timer
+# A quiet run (from Daily Updater updating itself) stops here. It starts the
+# phone watcher only when it is not running, so a phone update is not cut off.
+if [ "${1:-}" = quiet ]; then
+  systemctl --user enable daily-updater-phone.service
+  systemctl --user is-active -q daily-updater-phone.service || systemctl --user restart daily-updater-phone.service
+  exit 0
+fi
 systemctl --user enable daily-updater-phone.service
 systemctl --user restart daily-updater-phone.service
 echo "Daily Updater is set up. It runs every day at 10 in the morning,"
