@@ -40,7 +40,8 @@ final class Updater {
     static final String DEFAULT_OWNERS = "carol-weeks jhdrummer3";
     /** Never installed (taken down for good). */
     static final Set<String> NEVER = new HashSet<>(Arrays.asList(
-            "open-road-trucker", "road-ready", "lifepulse-atlas", "com.carolweeks.lifepulse"));
+            "open-road-trucker", "road-ready", "lifepulse-atlas", "com.carolweeks.lifepulse",
+            "pet-pals", "com.carolweeks.petpals"));
     static final String CHANNEL = "updates";
     private static volatile boolean running;
 
