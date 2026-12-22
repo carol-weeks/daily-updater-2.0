@@ -1,0 +1,70 @@
+How to run Daily Updater from a terminal (Linux)
+================================================
+
+Daily Updater runs by itself every day at 10 in the morning. Use these
+steps when you want it to run right away.
+
+
+Run it now
+----------
+
+1. Open a terminal. On Sona and most desktops, press Ctrl+Alt+T.
+2. Type this line and press Enter:
+
+   ~/.local/bin/daily-updater
+
+3. Wait. It tells you what it is updating as it goes. When the terminal
+   prompt comes back, it is done.
+
+If your system already knows about ~/.local/bin, typing just
+daily-updater also works.
+
+
+Other things you can run
+------------------------
+
+Type one of these and press Enter:
+
+- See what it would do, without changing anything:
+  ~/.local/bin/daily-updater --check
+- Reinstall every program:
+  ~/.local/bin/daily-updater --all
+- Skip the phone:
+  ~/.local/bin/daily-updater --no-phone
+- Only update the phone:
+  ~/.local/bin/daily-updater --phone-only
+
+To stop it part way through, press Ctrl+C.
+
+The last report is in the file ~/.local/state/daily-updater/last-run.txt.
+
+
+Running any shell script
+------------------------
+
+A shell script is a file whose name usually ends in .sh. To run one:
+
+1. Open a terminal (Ctrl+Alt+T).
+2. Go to the folder the script is in. For example:
+
+   cd ~/daily-updater
+
+3. Type dot slash and the script's name, then press Enter:
+
+   ./daily-updater.sh
+
+If it says "Permission denied", type bash and a space in front instead:
+
+   bash daily-updater.sh
+
+You can also run a script from any folder by giving its whole path:
+
+   bash ~/daily-updater/daily-updater.sh
+
+
+Setting it up again
+-------------------
+
+If the daily run stops working, run this line once more in a terminal:
+
+   curl -fsSL https://raw.githubusercontent.com/jhdrummer3/daily-updater/main/get-daily-updater.sh | bash

@@ -57,6 +57,8 @@ What it does on Linux:
 - Folders you already have can be kept up to date too (`computer` lines), including Nix builds.
 - Android phone apps work the same as on Windows.
 
+New to the terminal? [HOW-TO-RUN.txt](HOW-TO-RUN.txt) explains step by step how to run Daily Updater, or any shell script. If your terminal says `daily-updater` is not found, type `~/.local/bin/daily-updater` instead.
+
 Commands:
 - Run it now: `daily-updater`
 - See what it would do, without changing anything: `daily-updater --check`
