@@ -25,6 +25,8 @@ if (-not $IsWin -and -not $env:DAILY_UPDATER_TEST) {
     exit 1
 }
 $Raw = 'https://raw.githubusercontent.com/jhdrummer3/daily-updater/main'
+# The times the daily task runs. A self-update puts new times in place by itself.
+$RunTimes = @('08:00', '12:00', '20:00')
 $App = if ($env:DAILY_UPDATER_HOME) { $env:DAILY_UPDATER_HOME } else { Join-Path $env:LOCALAPPDATA 'DailyUpdater' }
 $ConfDir = if ($env:DAILY_UPDATER_CONFDIR) { $env:DAILY_UPDATER_CONFDIR } else { Join-Path $env:APPDATA 'DailyUpdater' }
 $Conf = Join-Path $ConfDir 'programs.conf'
@@ -79,7 +81,7 @@ if ($Install) {
         else { Invoke-WebRequest -UseBasicParsing -Uri "$Raw/programs.conf" -OutFile $Conf }
         Say "Your settings are in $Conf. Open it in Notepad to change them."
     }
-    $Daily = @('08:00','12:00','20:00') | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ }
+    $Daily = $RunTimes | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ }
     $Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3)
     Register-ScheduledTask -TaskName 'Daily Updater' -Action (Get-TaskAction '') -Trigger $Daily -Settings $Settings -Description 'Installs the newest versions of your programs and phone apps three times a day: 8 AM, 12 PM and 8 PM.' -Force | Out-Null
     $Logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
@@ -183,17 +185,41 @@ Say "Daily Updater started$(if ($Check) { ', check only' })."
 Say "This computer: $Machine."
 
 # ---------- Daily Updater keeps itself up to date ----------
-if (-not $PhoneOnly -and -not $Check -and $IsWin -and (Test-Path $Me)) {
+# It updates itself first, on every run (also phone-only runs). When there is
+# a new version, it starts that version right away for this same run.
+if (-not $Check -and -not $env:DAILY_UPDATER_RESTARTED -and $IsWin -and (Test-Path $Me)) {
+    $New = Join-Path $App 'daily-updater.new.ps1'
     try {
-        $New = Join-Path $App 'daily-updater.new.ps1'
         Invoke-WebRequest -UseBasicParsing -Uri "$Raw/windows/daily-updater.ps1" -OutFile $New
         $toks = $null; $errs = $null
         $null = [System.Management.Automation.Language.Parser]::ParseFile($New, [ref]$toks, [ref]$errs)
         if (-not $errs -and (Get-FileHash $New).Hash -ne (Get-FileHash $Me).Hash) {
             Move-Item -Force $New $Me
-            [void]$Updated.Add('Daily Updater itself (used from the next run)')
-        } else { Remove-Item -Force $New }
-    } catch { }
+            Say 'Daily Updater updated itself. Starting the new version.'
+            $Pass = @()
+            if ($NoPhone) { $Pass += '-NoPhone' }
+            if ($PhoneOnly) { $Pass += '-PhoneOnly' }
+            $env:DAILY_UPDATER_RESTARTED = '1'
+            $Mutex.ReleaseMutex()
+            & powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $Me @Pass
+            exit $LASTEXITCODE
+        }
+    } catch { Say "Could not check for a new Daily Updater: $($_.Exception.Message)" }
+    Remove-Item -Force $New -ErrorAction SilentlyContinue
+}
+if ($env:DAILY_UPDATER_RESTARTED -and -not $Check) {
+    [void]$Updated.Add('Daily Updater itself')
+    # Put this version's run times in place. Changing the task does not stop
+    # a run that is going on now.
+    try {
+        $Task = Get-ScheduledTask -TaskName 'Daily Updater' -ErrorAction Stop
+        $Have = @($Task.Triggers | ForEach-Object { ([datetime]$_.StartBoundary).ToString('HH:mm') } | Sort-Object)
+        if (($Have -join ',') -ne (($RunTimes | Sort-Object) -join ',')) {
+            $Daily = $RunTimes | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ }
+            Set-ScheduledTask -TaskName 'Daily Updater' -Trigger $Daily | Out-Null
+            Say "Daily Updater now runs every day at $($RunTimes -join ', ')."
+        }
+    } catch { Problem "could not change the run times of the Daily Updater task: $($_.Exception.Message)" }
 }
 
 # ---------- GitHub ----------

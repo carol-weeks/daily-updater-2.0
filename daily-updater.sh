@@ -18,6 +18,9 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 CONF=${DAILY_UPDATER_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/daily-updater/programs.conf}
 [ -f "$CONF" ] || CONF=$HERE/programs.conf
 SRC=${XDG_DATA_HOME:-$HOME/.local/share}/daily-updater/programs
+# Where get-daily-updater.sh puts Daily Updater itself. That copy always
+# follows GitHub, so it can never get stuck on an old version.
+OWNAPP=${XDG_DATA_HOME:-$HOME/.local/share}/daily-updater/app
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/daily-updater
 LOG=$STATE/log.txt
 CHECK=0 ALL=0 PHONE=1 PHONEONLY=0
@@ -132,7 +135,7 @@ pull() {
   # follow GitHub, even when GitHub's history was rewritten or an install
   # script changed a file in them. Before, such a copy got stuck for good.
   local own=0
-  case $d in "$SRC"/*) own=1 ;; esac
+  case $d in "$SRC"/*|"$OWNAPP") own=1 ;; esac
   if [ $own = 0 ] && ! git -C "$d" merge-base --is-ancestor "$here" "$there"; then
     NOTES+=("$name has its own commits that are not on GitHub, so it was left alone.")
     return 1
@@ -354,8 +357,8 @@ notify() {
 }
 
 CAROL_CHANGED=0 CAROL_SEEN=0
-if [ $PHONEONLY = 0 ]; then
-# Daily Updater keeps itself up to date too.
+# Daily Updater updates itself first, on every run (also phone-only runs),
+# so every computer always runs the newest version.
 if [ -z "${DAILY_UPDATER_RESTARTED:-}" ] && [ -e "$HERE/.git" ] && pull "$HERE" quiet && [ $CHECK = 0 ]; then
   # Write the timer files again (they may have been fixed too), then go on
   # with the new version, so its fixes count from this run on.
@@ -367,6 +370,7 @@ if [ -z "${DAILY_UPDATER_RESTARTED:-}" ] && [ -e "$HERE/.git" ] && pull "$HERE" 
   DAILY_UPDATER_RESTARTED=1 exec "$HERE/daily-updater.sh" "$@"
 fi
 [ -n "${DAILY_UPDATER_RESTARTED:-}" ] && [ $CHECK = 0 ] && UPDATED+=("Daily Updater itself")
+if [ $PHONEONLY = 0 ]; then
 # "linux-owners": every program on those accounts. The first run downloads
 # and installs them all; later runs update them. Which installer a repo has
 # is remembered (repos without one are looked at again after a week).
