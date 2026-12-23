@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Set up Daily Updater for this user: a daily timer, a phone watcher that
+# Set up Daily Updater for this user: a timer (8 AM, 12 PM, 8 PM), a phone watcher that
 # updates the phone's apps when it is plugged in, and the command
 # "daily-updater" for running it by hand. No administrator needed.
 #   ./install.sh          set it up (or update the setup)
@@ -51,10 +51,10 @@ EOF
 
 cat > "$UNITS/daily-updater.timer" <<EOF
 [Unit]
-Description=Run Daily Updater once a day
+Description=Run Daily Updater three times a day (8 AM, 12 PM and 8 PM)
 
 [Timer]
-OnCalendar=*-*-* 10:00:00
+OnCalendar=*-*-* 08,12,20:00:00
 Persistent=true
 RandomizedDelaySec=10min
 

@@ -1,7 +1,7 @@
 How to run Daily Updater from a terminal (Linux)
 ================================================
 
-Daily Updater runs by itself every day at 10 in the morning. Use these
+Daily Updater runs by itself three times a day: 8 in the morning, 12 noon and 8 in the evening. Use these
 steps when you want it to run right away.
 
 
