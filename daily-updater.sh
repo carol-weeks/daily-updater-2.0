@@ -356,7 +356,7 @@ notify() {
     && notify-send -a "Daily Updater" "$1" "${2:-}" 2>/dev/null || true
 }
 
-CAROL_CHANGED=0 CAROL_SEEN=0
+CAROL_CHANGED=0 CAROL_SEEN=0 CAROL_NAMES=()
 # Daily Updater updates itself first, on every run (also phone-only runs),
 # so every computer always runs the newest version.
 if [ -z "${DAILY_UPDATER_RESTARTED:-}" ] && [ -e "$HERE/.git" ] && pull "$HERE" quiet && [ $CHECK = 0 ]; then
@@ -488,7 +488,7 @@ for line in "${COMPUTER[@]}"; do
     [[ $NEWCLONES == *" $d "* ]] && changed=1
     grep -qxF "$d" "$RETRY" && changed=1   # its install failed last time
     case $how in
-      carol) CAROL_SEEN=1; [ $changed = 1 ] && CAROL_CHANGED=1 ;;
+      carol) CAROL_SEEN=1; [ $changed = 1 ] && { CAROL_CHANGED=1; CAROL_NAMES+=("$(basename "$d")"); } ;;
       pull-only) [ $changed = 1 ] && [ $CHECK = 0 ] && UPDATED+=("$(short "$d") (code only)") ;;
       *)
         if [ $changed = 1 ] || [ $ALL = 1 ]; then
@@ -507,7 +507,12 @@ if [ $CAROL_SEEN = 1 ] && { [ $CAROL_CHANGED = 1 ] || [ $ALL = 1 ]; }; then
     say "Carol's programs would be reinstalled."
   elif out=$(nix-build -Q --impure "$HOME/carol/carol-programs.nix" --no-out-link 2>>"$LOG") \
        && profile_replace carol-programs "$out"; then
-    UPDATED+=("Carol's programs")
+    # Name each of Carol's apps that changed, so the notification says which.
+    if [ ${#CAROL_NAMES[@]} -gt 0 ]; then
+      for n in "${CAROL_NAMES[@]}"; do UPDATED+=("Carol's $n"); done
+    else
+      UPDATED+=("Carol's programs")
+    fi
     say "Carol's programs installed."
   else
     problem "Carol's programs did not build; the old versions are still there."
