@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Daily Updater for Windows: once a day, installs the newest Windows versions
+# Daily Updater for Windows: three times a day (8 AM, 12 PM, 8 PM), installs the newest Windows versions
 # of the programs on the GitHub accounts in your settings, and puts the newest
 # Android apps on your phone when it is plugged in.
 #
@@ -79,14 +79,14 @@ if ($Install) {
         else { Invoke-WebRequest -UseBasicParsing -Uri "$Raw/programs.conf" -OutFile $Conf }
         Say "Your settings are in $Conf. Open it in Notepad to change them."
     }
-    $Daily = New-ScheduledTaskTrigger -Daily -At '10:00'
+    $Daily = @('08:00','12:00','20:00') | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ }
     $Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3)
-    Register-ScheduledTask -TaskName 'Daily Updater' -Action (Get-TaskAction '') -Trigger $Daily -Settings $Settings -Description 'Installs the newest versions of your programs and phone apps once a day.' -Force | Out-Null
+    Register-ScheduledTask -TaskName 'Daily Updater' -Action (Get-TaskAction '') -Trigger $Daily -Settings $Settings -Description 'Installs the newest versions of your programs and phone apps three times a day: 8 AM, 12 PM and 8 PM.' -Force | Out-Null
     $Logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
     $WSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName 'Daily Updater phone watcher' -Action (Get-TaskAction '-Watch') -Trigger $Logon -Settings $WSettings -Description 'Updates the apps on your phone when you plug it in.' -Force | Out-Null
     Start-ScheduledTask -TaskName 'Daily Updater phone watcher'
-    Say 'Daily Updater is set up. It runs every day at 10 in the morning, or soon after the computer starts if it was off then.'
+    Say 'Daily Updater is set up. It runs every day at 8 in the morning, 12 noon and 8 in the evening, or soon after the computer starts if it was off then.'
     Say 'When you plug in your phone with USB debugging on, its apps update right away.'
     Say "Your last report is in $(Join-Path $App 'last-run.txt')."
     exit 0
@@ -457,14 +457,25 @@ $out | Set-Content -Path $Summary -Encoding UTF8
 $out | ForEach-Object { Write-Host $_ }
 Add-Content -Path $Log -Value $out
 
+function Get-NotifyList($Items) {
+    $list = @($Items | Select-Object -First 12)
+    if ($Items.Count -gt 12) { $list += "and $($Items.Count - 12) more." }
+    return ($list -join "`n")
+}
 if ($Updated.Count -or $Problems.Count) {
     $msg = "$($Updated.Count) updated"
     if ($Problems.Count) { $msg += ", $($Problems.Count) problems" }
     if ($PhoneOnly) { $msg = "phone done, $msg" }
-    Notify "Daily Updater: $msg" "Details are in $Summary"
+    $body = ''
+    if ($Updated.Count) { $body += "Updated:`n$(Get-NotifyList $Updated)`n" }
+    if ($Problems.Count) { $body += "Problems:`n$(Get-NotifyList $Problems)`n" }
+    $body += "Details are in $Summary"
+    Notify "Daily Updater: $msg" $body
 } elseif ($PhoneOnly) {
     if ($Serial -or $PhoneTodo.Count -eq 0) { Notify 'Daily Updater: your phone has every newest app' '' }
     else { Notify 'Daily Updater: could not reach the phone' 'Check that USB debugging is allowed on the phone.' }
+} else {
+    Notify 'Daily Updater: no new updates' 'Everything is already up to date. Next check at 8 AM, 12 PM or 8 PM.'
 }
 $Mutex.ReleaseMutex()
 if ($Problems.Count) { exit 1 }

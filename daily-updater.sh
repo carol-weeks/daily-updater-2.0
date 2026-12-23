@@ -4,7 +4,7 @@
 # GitHub and installs them the way they are already installed on this computer,
 # then puts new Android releases on the phone.
 #
-#   daily-updater.sh             normal run (the daily timer does this)
+#   daily-updater.sh             normal run (the timer does this at 8 AM, 12 PM and 8 PM)
 #   daily-updater.sh --check     only look: say what would be updated, change nothing
 #   daily-updater.sh --all       reinstall every computer program, changed or not
 #   daily-updater.sh --no-phone  skip the phone this time
@@ -712,16 +712,33 @@ SUMMARY=$STATE/last-run.txt
 cat "$SUMMARY"
 cat "$SUMMARY" >> "$LOG"
 
+# The notification names what was updated (and any problems), so the person
+# hears what changed without opening the report. Long lists are cut after 12.
+notify_list() {
+  local n=0 item out=""
+  for item in "$@"; do
+    n=$((n + 1))
+    if [ $n -le 12 ]; then out+="$item"$'\n'; fi
+  done
+  [ $n -gt 12 ] && out+="and $((n - 12)) more."$'\n'
+  printf '%s' "$out"
+}
 if [ ${#UPDATED[@]} -gt 0 ] || [ ${#PROBLEMS[@]} -gt 0 ]; then
   msg="${#UPDATED[@]} updated"
   [ ${#PROBLEMS[@]} -gt 0 ] && msg="$msg, ${#PROBLEMS[@]} problems"
   [ $PHONEONLY = 1 ] && msg="phone done, $msg"
-  notify "Daily Updater: $msg" "Details are in $SUMMARY"
+  body=""
+  [ ${#UPDATED[@]} -gt 0 ] && body+="Updated: "$'\n'"$(notify_list "${UPDATED[@]}")"$'\n'
+  [ ${#PROBLEMS[@]} -gt 0 ] && body+="Problems: "$'\n'"$(notify_list "${PROBLEMS[@]}")"$'\n'
+  body+="Details are in $SUMMARY"
+  notify "Daily Updater: $msg" "$body"
 elif [ $PHONEONLY = 1 ]; then
   if [ -n "$SERIAL" ] || [ ${#TODO[@]} = 0 ]; then
     notify "Daily Updater: your phone has every newest app"
   else
     notify "Daily Updater: could not reach the phone" "Check that USB debugging is allowed on the phone."
   fi
+else
+  notify "Daily Updater: no new updates" "Everything is already up to date. Next check at 8 AM, 12 PM or 8 PM."
 fi
 [ ${#PROBLEMS[@]} = 0 ]

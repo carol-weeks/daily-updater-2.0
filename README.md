@@ -1,6 +1,6 @@
 # Daily Updater
 
-Daily Updater keeps programs from GitHub up to date by itself, on Windows, Linux and Android. Once a day it installs the newest versions. When you plug in your Android phone, it updates the phone's apps right away.
+Daily Updater keeps programs from GitHub up to date by itself, on Windows, Linux and Android. Three times a day (8 AM, 12 PM and 8 PM) it installs the newest versions and pops up a notification that names each update. When you plug in your Android phone, it updates the phone's apps right away.
 
 Out of the box it follows the programs and apps of Josh (jhdrummer3) and Carol (carol-weeks). You can change that in its settings file.
 
@@ -11,7 +11,7 @@ Every time it runs, Daily Updater works out what machine it is on: the system an
 ### Windows
 
 1. Download [install-windows.cmd](https://github.com/jhdrummer3/daily-updater/releases/latest/download/install-windows.cmd) and double-click it. No administrator rights are needed.
-2. That's it. It runs every day at 10 in the morning, or soon after the computer starts if it was off then.
+2. That's it. It runs every day at 8 in the morning, 12 noon and 8 in the evening, or soon after the computer starts if it was off then.
 
 What it does on Windows:
 - The first run installs every program from the followed accounts. Every run after that updates them to the newest version.

@@ -8,6 +8,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='Sil
 if errorlevel 1 (
   echo Setup did not finish. Read the message above.
 ) else (
-  echo Done. To run it now, open the Start menu, type Task Scheduler, and run the task Daily Updater. Or wait for 10 in the morning.
+  echo Done. To run it now, open the Start menu, type Task Scheduler, and run the task Daily Updater. Or wait for 8 AM, 12 noon or 8 PM.
 )
 pause
